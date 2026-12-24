@@ -1,0 +1,62 @@
+#!/bin/zsh -f
+# Installed as the forced command for the hub's read-only SSH key.
+imsg=/opt/homebrew/bin/imsg
+setopt pipefail
+
+refuse() {
+    print -ru2 -- 'imsg-gate: request refused'
+    exit 2
+}
+
+request=${SSH_ORIGINAL_COMMAND-}
+rowid_pattern='^after 0*(0|[1-9][0-9]{0,18})$'
+history_pattern='^history (-?)0*(0|[1-9][0-9]{0,18}) ([0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,9})?Z)$'
+
+case $request in
+    ('after '*)
+        [[ $request =~ $rowid_pattern ]] || refuse
+        rpc='{"jsonrpc":"2.0","id":1,"method":"messages.after","params":{"since_rowid":%s,"limit":500,"attachments":true,"include_reactions":true}}'
+        printf "$rpc\n" "$match[1]" | "$imsg" rpc
+        ;;
+    ('history '*)
+        [[ $request =~ $history_pattern ]] || refuse
+        # Supplying only a start would otherwise return at most the default 50 rows.
+        rpc='{"jsonrpc":"2.0","id":1,"method":"messages.history","params":{"chat_id":%s,"start":"%s","limit":2147483647,"attachments":true}}'
+        printf "$rpc\n" "$match[1]$match[2]" "$match[3]" | "$imsg" rpc
+        ;;
+    (contacts)
+        address_book=$HOME/Library/Application\ Support/AddressBook
+        query="SELECT json_group_array(json_object(
+            'uid', r.ZUNIQUEID, 'first', r.ZFIRSTNAME, 'last', r.ZLASTNAME,
+            'nickname', r.ZNICKNAME, 'organization', r.ZORGANIZATION,
+            'phones', (SELECT json_group_array(ZFULLNUMBER) FROM ZABCDPHONENUMBER
+                WHERE ZOWNER = r.Z_PK AND ZFULLNUMBER IS NOT NULL),
+            'emails', (SELECT json_group_array(ZADDRESS) FROM ZABCDEMAILADDRESS
+                WHERE ZOWNER = r.Z_PK AND ZADDRESS IS NOT NULL)))
+            FROM ZABCDRECORD r WHERE r.ZUNIQUEID IS NOT NULL AND r.ZUNIQUEID <> '';"
+        cards=()
+        for database in "$address_book/AddressBook-v22.abcddb" "$address_book"/Sources/*/AddressBook-v22.abcddb(N); do
+            [[ -f $database ]] || continue
+            uri=${database//\%/%25}
+            uri=${uri//\?/%3F}
+            uri=${uri//\#/%23}
+            rows=$(/usr/bin/sqlite3 -init /dev/null -batch -bail -readonly "file:$uri?mode=ro" "$query" </dev/null) || exit 1
+            [[ $rows == '[]' ]] || cards+=("${rows[2,-2]}")
+        done
+        print -r -- "[${(j:,:)cards}]"
+        ;;
+    ('file '*)
+        candidate=${request#file }
+        case $candidate in
+            ('~/'*) candidate=$HOME/${candidate#\~/} ;;
+            (/*) ;;
+            (*) refuse ;;
+        esac
+        # :P follows links in filesystem order, including before a subsequent '..'.
+        resolved=${candidate:P}
+        attachments=${HOME:P}/Library/Messages/Attachments
+        [[ $resolved == "$attachments/"* && -f $resolved ]] || refuse
+        /bin/cat "$resolved" 2>/dev/null || refuse
+        ;;
+    (*) refuse ;;
+esac

@@ -1,0 +1,21 @@
+# A hub profile's settings beside the runtime defaults. `hermes profile update` keeps a local copy
+# of this file unless it is given --force-config.
+cron:
+  # hub-job bounds each step itself (index and embed together take the longest); this outer bound
+  # only has to stay above them.
+  script_timeout_seconds: 14400
+
+# The hub profile runs jobs and alerts and holds no owner chat, so the after-turn memory review
+# has nothing to learn from. Saves a model asks for in a turn still work.
+memory:
+  nudge_interval: 0
+
+# The agent reads its hub through hubcore's read-only `hub-reader` server. The shell expands
+# HERMES_HOME in the server's own environment, which the runtime sets to the profile it serves,
+# also when one gateway serves several profiles. A `${...}` reference here would instead be
+# filled from the gateway's own environment, which names the launch profile. A checkout
+# elsewhere changes the path.
+mcp_servers:
+  kb:
+    command: "/bin/sh"
+    args: ["-c", 'exec "${HUB_CORE:-$HOME/hubcore}/.venv/bin/hub-reader" --settings "$HERMES_HOME/hub.toml"']

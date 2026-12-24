@@ -1,0 +1,73 @@
+{
+  "meeting_id": "00000000-0000-4000-8000-000000000011",
+  "user": {
+    "name": "Avery Example",
+    "email": "avery.example@example.com",
+    "domain": "example.com"
+  },
+  "participants": [
+    {
+      "name": "briar.sample@example.com",
+      "origin": "user",
+      "contact_id": "00000000-0000-4000-8000-000000000021",
+      "is_self": false,
+      "emails": [
+        "briar.sample@example.com"
+      ],
+      "spoke": true,
+      "relationship": "colleague"
+    },
+    {
+      "name": "Cedar Demo",
+      "origin": "user",
+      "contact_id": "00000000-0000-4000-8000-000000000022",
+      "is_self": false,
+      "emails": [
+        "cedar.demo@example.com"
+      ],
+      "spoke": true,
+      "relationship": "colleague"
+    },
+    {
+      "name": "Dorian Fixture",
+      "origin": "user",
+      "contact_id": "00000000-0000-4000-8000-000000000023",
+      "is_self": false,
+      "emails": [
+        "dorian.fixture@example.com"
+      ],
+      "spoke": true,
+      "relationship": "colleague"
+    },
+    {
+      "name": "Dune Calendar",
+      "origin": "calendar",
+      "contact_id": "00000000-0000-4000-8000-000000000024",
+      "is_self": false,
+      "emails": [
+        "dune.calendar@example.com"
+      ],
+      "spoke": false,
+      "organizer": false,
+      "relationship": "colleague"
+    },
+    {
+      "name": "Avery Example",
+      "origin": "self",
+      "contact_id": "00000000-0000-4000-8000-000000000025",
+      "is_self": true,
+      "emails": [
+        "avery.example@example.com"
+      ],
+      "spoke": false,
+      "relationship": "self"
+    }
+  ],
+  "mentioned_contacts": [
+    {
+      "contact_id": "00000000-0000-4000-8000-000000000022",
+      "name": "Cedar Demo"
+    }
+  ],
+  "note": "Synthetic participant relationships are derived from example.com email domains."
+}

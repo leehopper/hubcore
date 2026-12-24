@@ -1,0 +1,4 @@
+name: hub-connector
+version: "1.0.0"
+description: Serve a hub connector with the selected Hermes profile's API server key.
+requires_hermes: ">=0.23.3"

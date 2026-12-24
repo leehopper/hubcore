@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hubcore"
+version = "0.1.0"
+description = "A small, agent-readable knowledge hub core"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11.5"
+dependencies = []
+
+[project.optional-dependencies]
+capture = [
+    "beautifulsoup4",
+    "croniter",
+    "google-auth[requests]",
+    "markdownify",
+    "openpyxl",
+    "pypdf[fonts]",
+    "python-docx",
+    "python-pptx",
+    "pyyaml",
+    "requests",
+    "slack-sdk",
+    "urllib3",
+]
+vectors = ["sqlite-vec==0.1.9"]
+host = ["mcp==2.3.0", "httpx2", "pydantic", "starlette", "uvicorn"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-xdist>=3.9.0",
+]
+
+[project.scripts]
+hub = "hubhost.cli:main"
+hub-job = "hubhost.jobs:main"
+hub-claude = "hubhost.claude_writer:main"
+hub-claude-import = "hubhost.claude_import:main"
+hub-read = "hubhost.reader_cli:main"
+hub-reader = "hubhost.reader_server:main"
+hub-connector = "hubhost.connector.__main__:main"
+hub-texts = "hubhost.texts:main"
+hub-mail = "hubhost.mail_job:main"
+hub-calendar = "hubhost.calendar_job:main"
+hub-rundowns = "hubhost.rundowns:main"
+hub-meetings = "hubhost.meetings_job:main"
+hub-notes = "hubhost.notes_job:main"
+hub-chat = "hubhost.slack_job:main"
+hub-sessions = "hubhost.sessions_job:main"
+
+[tool.setuptools.package-data]
+hubcore = ["prompts/*.md"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pyright]
+include = ["src", "tests"]
+pythonVersion = "3.11"
+venvPath = "."
+venv = ".venv"
+typeCheckingMode = "standard"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "--basetemp=.pytest-tmp"

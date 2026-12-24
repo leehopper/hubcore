@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Print Gitleaks rules for the people in your own hubs, for scripts/private-names to use.
+
+    scripts/private-names-rules --hub HUB_TOML --word NAME --allow "YOUR NAME" > ~/private-names.toml
+
+Keep the output outside this repo: it lists the names it protects.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+from pathlib import Path
+
+from hubcore.layout import subjects
+from hubcore.settings import load
+
+
+def people(hub: Path) -> set[str]:
+    found: set[str] = set()
+    for subject in subjects(load(hub)).values():
+        if subject.type != "person":
+            continue
+        retired = (entry.removeprefix("alias:") for entry in subject.retired if entry.startswith("alias:"))
+        names = (subject.title.split("(")[0], *subject.aliases, *retired)
+        # A first name alone matches ordinary text, so it is listed only through --word.
+        found.update(name.strip() for name in names if " " in name.strip())
+        header = subject.path.read_text(encoding="utf-8").split("\n---", 1)[0]
+        found.update(re.findall(r"[\w.+-]+@[\w-]+\.[\w.-]*\w", header))
+    return found
+
+
+def pattern(name: str) -> str:
+    return r"\s+".join(re.escape(part) for part in name.split())
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--hub", action="append", default=[], type=Path, help="a hub's settings file")
+    parser.add_argument("--word", action="append", default=[], help="another name or word to stop")
+    parser.add_argument("--allow", action="append", default=[], help="a name that may appear, such as yours")
+    args = parser.parse_args()
+    allowed = {name.casefold() for name in args.allow}
+    names = set(args.word).union(*(people(hub.expanduser()) for hub in args.hub))
+    choices = "|".join(pattern(name) for name in sorted(names) if name.casefold() not in allowed)
+    if not choices:
+        parser.error("no names found")
+    # Gitleaks reads \\b as ASCII only, so a name that starts or ends with an accented letter needs its own edge.
+    edge = r"[^\pL\pN_]"
+    regex = f"(?i)(?:^|{edge})(?:{choices})(?:{edge}|$)"
+    print(f"[[rules]]\nid = \"private-name\"\ndescription = \"A private name\"\nregex = '''{regex}'''")
+
+
+if __name__ == "__main__":
+    main()

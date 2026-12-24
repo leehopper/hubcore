@@ -1,0 +1,53 @@
+{
+  "jobs": [
+    {
+      "id": "hub-index",
+      "name": "hub-index",
+      "prompt": "",
+      "skills": [],
+      "script": "hub-index.sh",
+      "no_agent": true,
+      "schedule": {"kind": "cron", "expr": "3-59/10 * * * *", "display": "3-59/10 * * * *"},
+      "schedule_display": "3-59/10 * * * *",
+      "repeat": {"times": null},
+      "deliver": "all"
+    },
+    {
+      "id": "hub-rundowns",
+      "name": "hub-rundowns",
+      "prompt": "",
+      "skills": [],
+      "script": "hub-rundowns.sh",
+      "no_agent": true,
+      "enabled": false,
+      "schedule": {"kind": "cron", "expr": "0 22 * * *", "display": "0 22 * * *"},
+      "schedule_display": "0 22 * * *",
+      "repeat": {"times": null},
+      "deliver": "all"
+    },
+    {
+      "id": "hub-health",
+      "name": "hub-health",
+      "prompt": "",
+      "skills": [],
+      "script": "hub-health.sh",
+      "no_agent": true,
+      "schedule": {"kind": "cron", "expr": "45 6 * * *", "display": "45 6 * * *"},
+      "schedule_display": "45 6 * * *",
+      "repeat": {"times": null},
+      "deliver": "all"
+    },
+    {
+      "id": "hub-watch",
+      "name": "hub-watch",
+      "prompt": "",
+      "skills": [],
+      "script": "hub-watch.sh",
+      "no_agent": true,
+      "schedule": {"kind": "cron", "expr": "*/30 * * * *", "display": "*/30 * * * *"},
+      "schedule_display": "*/30 * * * *",
+      "repeat": {"times": null},
+      "deliver": "all"
+    }
+  ]
+}

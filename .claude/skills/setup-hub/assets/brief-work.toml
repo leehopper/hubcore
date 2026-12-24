@@ -1,0 +1,25 @@
+# A starting brief for a hub about a job. Copy it beside hub.toml and rewrite it in the owner's terms.
+
+[writer]
+records = """
+Record these, most important first:
+1. A commitment: who will do what, and by when if stated.
+2. A decision, including a direction chosen or an option ruled out.
+3. An ask for an answer or an action that this source does not show settled.
+4. A change in the state of the work: something finished, blocked or unblocked, or a date, a price or a person responsible that is now different.
+5. A fact that changes what happens next: a constraint, a cause found, a number that matters.
+6. A proposal that was not settled, when it shapes what happens next.
+"""
+subject = """
+- subject: the id of the one subject in the map that the record belongs to, copied exactly. Every subject has a scope: one area of {owner}'s work, or shared, which holds what spans areas or fits none. A detail of a listed project belongs to that project. A person is the subject only for a fact about that person. When no listed subject covers the work, file the record under the root subject (type root) of the scope the work is for, and name the work in topic. Work for one area never goes under another area's subjects, wherever it was discussed. Never invent a subject id.
+"""
+
+[sample]
+scope = """
+- scope: "right" or "wrong". Work belongs to the area it is for, not to the place it was discussed. "wrong" when a record about one area's work sits in another area's scope. Work that spans several areas or fits none is right under shared.
+"""
+
+[nightly]
+subject = """
+- subject: the topic is one lasting piece of work that no listed subject covers: a project, a product or tool being built, or a standing matter. Give title, the name the people doing it would use. Give about, one line that says what belongs under it and tells it apart from its nearest neighbours in the map. Give kind: project. Give scope, copied from the map: the scope the work is for.
+"""

@@ -1,0 +1,4 @@
+name: hub-wispr
+version: "1.0.0"
+description: Read Wispr meetings through the profile's running Hermes gateway.
+requires_hermes: ">=0.23.3"

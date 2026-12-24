@@ -1,0 +1,3 @@
+name: hub-sessions
+version: "1.0.0"
+description: Export redacted Telegram turns and display transcripts from the owning Hermes profile.

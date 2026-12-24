@@ -1,0 +1,143 @@
+# setup-hub writes hub.toml and brief.toml.
+# For manual setup, replace the paths and names. Enable only the sources you choose.
+
+[hub]
+name = "garden"
+root = "/path/to/garden"
+state = "/path/to/state"
+branch = "main"
+timezone = "Etc/UTC"
+# brief = "/path/to/brief.toml"
+
+[owner]
+name = "Owner Name"
+agent = "Garden Guide"
+
+[scopes]
+names = ["scope-a"]
+
+[scopes.roots]
+scope-a = "Garden"
+shared = "Shared notes"
+
+# The command reads a prompt on stdin and prints its answer on stdout.
+[librarian]
+command = ["/path/to/hub-claude"]
+model_family = "writer"
+workers = 1
+timeout = 900
+people_in_map = "keyed"
+
+# Each table from here to [reader] is off until you remove its # marks.
+
+# [sample]
+# command = ["/path/to/judge"]
+# model_family = "judge"
+
+# The open list needs a checker from a different family than its readers.
+# [open]
+# families = ["texts"]
+
+# [open.reader]
+# command = ["/path/to/read-list"]
+# model_family = "reader"
+
+# [open.fallback]
+# command = ["/path/to/alternate"]
+# model_family = "alternate"
+
+# [open.check]
+# command = ["/path/to/check"]
+# model_family = "judge"
+
+# [open.misses]
+# command = ["/path/to/review"]
+# model_family = "judge"
+
+# [history]
+# since = "2025-01-01"
+# until = "2025-12-31"
+# command = ["/path/to/read-history"]
+# model_family = "writer"
+
+# [texts]
+# guest = "messages"
+# history_before = "2026-01-01"
+# default_country_code = "1"
+# people_scope = "shared"
+
+# To search a source's own folder, list every folder to search.
+# [[search.folders]]
+# path = "sources"
+# kind = "source"
+# [[search.folders]]
+# path = "records"
+# kind = "record"
+# [[search.folders]]
+# path = "subjects"
+# kind = "page"
+# [[search.folders]]
+# path = "raw/calendar"
+# kind = "source"
+
+# Needs an embedding server. Without it, search uses keywords and exact names.
+# [search.vectors]
+# endpoint = "http://127.0.0.1:11434/api/embed"
+# model = "embeddinggemma:300m"
+# query_prompt = "task: search result | query: {q}"
+# document_prompt = "title: {title} | text: {text}"
+
+[reader]
+records = 6
+latest = 20
+
+# [host]
+# refused = ["private"]
+
+# See docs/sources.md for the settings each source needs.
+
+# [capture]
+# ledger = "/path/to/state/capture.sqlite"
+# make_people = false
+
+# [mail]
+# own_addresses = ["owner@example.org"]
+# own_domains = ["example.org"]
+# [[mail.accounts]]
+# credentials = "/path/to/mail.json"
+# ledger_family = "mail"
+
+# [calendar]
+# credentials = "/path/to/calendar.json"
+# calendar_id = "primary"
+
+# [drive]
+# credentials = "/path/to/drive.json"
+
+# [slack]
+# workspace_url = "https://example.slack.com"
+# token_env = "SLACK_USER_TOKEN"
+# pins = ["C000000001"]
+
+# [meetings]
+# wispr_profile = "garden"
+# quarantine = "/path/to/quarantine"
+# calendar_tree = "raw/calendar"
+
+# [notes]
+# days_back = 7
+
+# [sessions]
+# profile = "garden"
+# [sessions.hermes]
+# inputs = ["cli"]
+
+# [rundowns]
+# root = "/path/to/projects"
+# [rundowns.folders]
+# Garden = "scope-a"
+
+# [people]
+# meeting_trees = ["raw/wispr"]
+# roster_path = "/path/to/private/roster.json"
+# roster_command = ["/path/to/print-roster"]

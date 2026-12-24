@@ -1,0 +1,4 @@
+name: hub-run
+version: "1.0.0"
+description: Run a scheduled hub job with the credentials named in its hub settings.
+requires_hermes: ">=0.23.3"

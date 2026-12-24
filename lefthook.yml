@@ -1,0 +1,18 @@
+pre-commit:
+  commands:
+    lint:
+      run: ruff check
+    format:
+      run: ruff format --check
+    types:
+      run: pyright
+    tests:
+      run: .venv/bin/python -m pytest -q -n 8
+    secrets:
+      run: gitleaks protect --staged
+    private-names:
+      run: scripts/private-names staged
+pre-push:
+  commands:
+    private-names:
+      run: scripts/private-names history

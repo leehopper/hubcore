@@ -1,0 +1,7 @@
+name: hub
+version: 0.1.0
+description: "A knowledge hub run by hubcore: intake, nightly, index and health jobs"
+hermes_requires: ">=0.23.0"
+license: "Apache-2.0"
+# No distribution_owned list: the runtime then copies every top-level path here, scripts/ included.
+# The default list omits scripts/, and the jobs need their shims in the profile's own scripts/.

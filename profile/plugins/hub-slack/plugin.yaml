@@ -1,0 +1,4 @@
+name: hub-slack
+version: "1.0.0"
+description: Run Slack chat capture with the profile's read credentials and queue edited replies.
+requires_hermes: ">=0.23.3"

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stop a private name before it reaches a commit or a push. The names stay outside this repo, as Gitleaks
+# rules in the file that `git config hub.privateNames <file>` points to.
+rules=$(git config --type=path --get hub.privateNames) || {
+    echo "private-names: skipped, hub.privateNames is not set"
+    exit 0
+}
+[ -r "$rules" ] || { echo "private-names: cannot read $rules" >&2; exit 1; }
+scan() { gitleaks "$@" --config "$rules" --no-banner --log-level error --verbose; }
+case $1 in
+staged) scan git --staged && git -c core.quotePath=false diff --cached --name-only | scan stdin ;;
+history)
+    scan git --log-opts=--all &&
+        git -c core.quotePath=false log --all --name-only --format='%an %ae%n%cn %ce%n%B' | scan stdin
+    ;;
+*) echo "usage: private-names staged|history" >&2; exit 2 ;;
+esac
