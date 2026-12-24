@@ -131,6 +131,9 @@ def show(hub: Hub) -> None:
 
 
 def main() -> None:
+    if sys.version_info < (3, 11):  # noqa: UP036 - the check is for people whose python3 is older
+        found = ".".join(map(str, sys.version_info[:2]))
+        sys.exit(f"This needs Python 3.11 or newer, and python3 here is {found}. Try python3.11 or a later one.")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--keep", type=Path, metavar="FOLDER", help="build the hub in this new folder and leave it")
     args = parser.parse_args()
