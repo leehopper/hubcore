@@ -295,6 +295,26 @@ def test_dns_failures_still_alert_when_every_web_fetch_fails(
         check((row["state"], row["reason"]), (STATE_PENDING, sac.REASON_NETWORK))
 
 
+def test_pages_that_refuse_every_request_are_not_reported_as_an_outage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = web_link(1, "https://refused.example/profile")
+    limited = web_link(2, "https://limited.example/guide")
+    home, vault = home_and_vault(tmp_path, (refused, limited))
+    ctx = slack_artifact_fetch.Ctx(vault=vault, config=config_at(home))
+    pending = {"state": STATE_PENDING, "reason": sac.REASON_NETWORK, "attempts": sac.ESCALATE_ATTEMPTS - 1}
+    keys = [sac.ledger_key(MIRROR, link) for link in (refused, limited)]
+    save_state(ctx.config.ledger, {"artifacts": dict.fromkeys(keys, pending)})
+    opener = web_fetches(monkeypatch, {})
+    opener.side_effect = [HTTPError("", status, "Refused", Message(), None) for status in (999, 429)]
+
+    status = slack_artifact_fetch.run(ctx, slack_artifact_fetch.argument_parser().parse_args(["--cron"]))
+
+    check((status, ctx.notices), (0, []))
+    saved = load_state(ctx.config.ledger)["artifacts"]
+    check([saved[key]["reason"] for key in keys], [sac.REASON_WEB_REQUEST, sac.REASON_RATELIMITED])
+
+
 def test_public_get_method_refusal_settles_without_connectivity_alert(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

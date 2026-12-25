@@ -198,7 +198,7 @@ class Ctx:
     image_call: ImageCall | None = None
     pilot_ids: frozenset[str] = frozenset()
     saved_html_only: bool = False
-    web_fetch_succeeded: bool = False
+    web_answered: bool = False
     deadline: float = float("inf")
     notices: list[str] = field(default_factory=list)
     settings: Settings | None = None
@@ -223,6 +223,8 @@ class Fetched:
     reason: str | None = None
     detail: str = ""
     host_not_found: bool = False
+    # A web server replied, even to refuse, so the connection works.
+    answered: bool = False
 
 
 @dataclass
@@ -413,9 +415,10 @@ def fetch_public(url: str) -> Fetched:
     # guard above would then be guarding an address the connection never uses.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     current = str(url)
+    answered = False
     for _hop in range(PUBLIC_MAX_REDIRECTS + 1):
         if refusal := guard_public_url(current):
-            return refusal
+            return replace(refusal, answered=answered)
         req = urllib.request.Request(  # https-only + SSRF-guarded above, re-guarded per hop
             current,
             headers={
@@ -425,15 +428,19 @@ def fetch_public(url: str) -> Fetched:
         )
         try:
             with opener.open(req, timeout=PUBLIC_TIMEOUT) as resp:
-                return _public_body(resp, current)
+                answered = True
+                return replace(_public_body(resp, current), answered=True)
         except urllib.error.HTTPError as exc:
+            answered = True
             location = exc.headers.get("Location") if exc.code in _REDIRECT_CODES else None
             if not location:
-                return Fetched(reason=_public_http_reason(exc.code), detail=f"HTTP {exc.code}")
+                return Fetched(reason=_public_http_reason(exc.code), detail=f"HTTP {exc.code}", answered=True)
             current = urllib.parse.urljoin(current, location)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            return Fetched(reason=sac.REASON_NETWORK, detail=f"{type(exc).__name__}: {exc}")
-    return Fetched(reason=sac.REASON_UNSUPPORTED_SURFACE, detail=f"more than {PUBLIC_MAX_REDIRECTS} redirects")
+            return Fetched(reason=sac.REASON_NETWORK, detail=f"{type(exc).__name__}: {exc}", answered=answered)
+    return Fetched(
+        reason=sac.REASON_UNSUPPORTED_SURFACE, detail=f"more than {PUBLIC_MAX_REDIRECTS} redirects", answered=True
+    )
 
 
 def _is_auth_shell(ctype: str, blob: bytes, size: int | None = None) -> bool:
@@ -759,8 +766,7 @@ def fetch_occurrence(occ: Occurrence, ctx: Ctx) -> Fetched:
     surface, file_id = classify_url(str(occ.url or ""))
     if surface == SURFACE_HTTPS_PUBLIC:
         fetched = fetch_public(str(occ.url))
-        if fetched.data is not None:
-            ctx.web_fetch_succeeded = True
+        ctx.web_answered = ctx.web_answered or fetched.answered
         return fetched
     if file_id:
         return fetch_drive(surface, file_id, occ, ctx)
@@ -1443,7 +1449,7 @@ def record_batch_outcome(ledger_p: Path, key: str, outcome: sac.Outcome, done: d
 
 def process_batch(ctx: Ctx, ledger_p: Path, batch: list[WorkItem]) -> dict:
     done = {"extracted": 0, "static_html": 0, "transient": 0, "permanent": 0, "skipped": 0}
-    ctx.web_fetch_succeeded = False
+    ctx.web_answered = False
     web_failures: list[tuple[str, sac.Outcome]] = []
     for item in batch:
         if ctx.budget_left() <= 0:
@@ -1467,7 +1473,7 @@ def process_batch(ctx: Ctx, ledger_p: Path, batch: list[WorkItem]) -> dict:
         else:
             record_batch_outcome(ledger_p, item.key, outcome, done, dry_run=ctx.dry_run)
     for key, outcome in web_failures:
-        if ctx.web_fetch_succeeded:
+        if ctx.web_answered:
             reason = sac.REASON_UNRESOLVABLE_HOST if outcome.host_not_found else sac.REASON_WEB_REQUEST
             outcome = replace(outcome, reason=reason)
         record_batch_outcome(ledger_p, key, outcome, done, dry_run=ctx.dry_run)
