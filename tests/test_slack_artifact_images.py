@@ -184,10 +184,16 @@ def test_private_temp_image_and_cleanup(tmp_path: Path) -> None:
     check(seen[0].parent.exists(), False)
 
 
-def test_heic_uses_a_private_jpeg_derivative(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("name", "payload"),
+    [("photo.heic", PAYLOAD), ("scan.png", b"x" * (image_extract.MAX_ATTACHMENT_BYTES + 1))],
+)
+def test_heic_and_oversize_images_use_a_private_jpeg_derivative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, payload: bytes
+) -> None:
     def convert(command: list[str], **_kwargs: object) -> None:
         check(command[command.index("format") + 1], "jpeg")
-        check(Path(command[-3]).read_bytes(), PAYLOAD)
+        check(Path(command[-3]).read_bytes() == payload, True)
         Path(command[-1]).write_bytes(b"converted JPEG")
 
     def call(image: Path, prompt: str) -> CommandResult:
@@ -199,8 +205,8 @@ def test_heic_uses_a_private_jpeg_derivative(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setattr(image_extract.subprocess, "run", convert)
     config = config_at(tmp_path)
     result = sax.extract(
-        PAYLOAD,
-        name="photo.heic",
+        payload,
+        name=name,
         tools=replace(
             config.tools, image_reader=lambda data, suffix: image_extract.extract_image(data, suffix, config, call)
         ),

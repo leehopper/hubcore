@@ -15,6 +15,8 @@ from hubhost.process import CommandResult, run_process
 from hubhost.slack_artifact_settings import SlackArtifactSettings
 
 IMAGE_TIMEOUT = 120
+# The Hermes chat refuses a larger attachment.
+MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 ImageCall = Callable[[Path, str], CommandResult]
 CHILD_ENV_NAMES = ("HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "SHELL")
 
@@ -40,11 +42,11 @@ def _extract_image(data: bytes, suffix: str, config: SlackArtifactSettings, call
         image = run_dir / ("image" + suffix)
         image.touch(mode=0o600)
         image.write_bytes(data)
-        if suffix == ".heic":
-            # JPEG, because a full-size phone photo as PNG passes the chat's 25 MB image limit.
+        if suffix == ".heic" or (config.sips and len(data) > MAX_ATTACHMENT_BYTES):
+            # JPEG, because a full-size phone photo as PNG passes the attachment limit.
             if config.sips is None:
                 raise ValueError("HEIC conversion requires [slack_artifacts] sips")
-            derivative = image.with_suffix(".jpg")
+            derivative = run_dir / "converted.jpg"
             subprocess.run(
                 [str(config.sips), "-s", "format", "jpeg", str(image), "--out", str(derivative)],
                 stdout=subprocess.DEVNULL,

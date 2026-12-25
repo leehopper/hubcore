@@ -549,10 +549,15 @@ def test_fetch_alerts_when_an_item_enters_backoff_and_retries_afterward(
     check(slack_artifact_fetch.run(ctx, args), 0)
     check(key() in retried, True)
 
-    # A link that keeps failing is retried monthly, so it stays cheap and is never given up on.
-    for days, due in ((10, False), (31, True)):
+    # A link or image that keeps failing is retried monthly, so it stays cheap and is never given up on.
+    for reason, days, due in (
+        (sac.REASON_AUTH, 10, False),
+        (sac.REASON_AUTH, 31, True),
+        (extractor.REASON_IMAGE_MODEL, 10, False),
+    ):
         state = load_state(ledger)
         state["artifacts"][key()].update(
+            reason=reason,
             attempts=sac.ESCALATE_ATTEMPTS + 5,
             at=(datetime.now(UTC) - timedelta(days=days)).isoformat(),
         )

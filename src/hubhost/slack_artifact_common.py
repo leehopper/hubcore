@@ -57,7 +57,15 @@ REASON_ABANDONED = "abandoned_by_ruling"
 REASON_ABANDONED_AUTO = "abandoned_auto"
 
 BACKOFF_REASONS = frozenset(
-    {REASON_AUTH, REASON_NETWORK, REASON_WEB_REQUEST, extractor.REASON_EXTRACTION, REASON_SLIDES_EXPORT}
+    {
+        REASON_AUTH,
+        REASON_NETWORK,
+        REASON_WEB_REQUEST,
+        extractor.REASON_EXTRACTION,
+        # The model can refuse one image every time while it reads the rest.
+        extractor.REASON_IMAGE_MODEL,
+        REASON_SLIDES_EXPORT,
+    }
 )
 TRANSIENT_REASONS = extractor.TRANSIENT_REASONS | frozenset(
     {

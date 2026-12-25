@@ -201,7 +201,7 @@ Build `config` with `hubhost.slack_artifact_settings.read_slack_artifact_setting
 | `drive_credentials` | Drive credentials or none | `"/path/to/drive.json"` | Read linked Google files. |
 | `image_command` | [] | `["/path/to/describe", "{image}"]` | Describe pictures. Include the placeholder exactly once. |
 | `image_home` | No override | `"/path/to/profile"` | Set `HERMES_HOME` for descriptions. |
-| `sips` | None | `"/usr/bin/sips"` | Convert HEIC files. Required for this format. |
+| `sips` | None | `"/usr/bin/sips"` | Convert HEIC files, and images over 25 MB, to JPEG. Required for HEIC. Without it a larger image goes to `image_command` as it is. |
 
 Use the shared extraction tools for PDFs and diagrams. For a preview with one conversation, run `python -m hubhost.slack_artifact_fetch --settings /path/to/hub.toml --channel C000000001 --dry-run`. Add `--ts` to select one parent. If a share fails, read its reason before retrying. A time limit can leave files for the next pass. A refused share needs a decision about the content.
 
