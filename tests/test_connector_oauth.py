@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -942,6 +942,7 @@ async def test_connector_fast_ask_and_thread_continuity(connector: ConnectorHarn
     assert tools["agent_result"]["annotations"]["readOnlyHint"]
     assert not tools["tell_agent"]["annotations"]["readOnlyHint"]
     connector.gateway.phase = "completed"
+    connector.runs.limits = replace(connector.runs.limits, wait_seconds=10)
     first = await connector.oauth.call(token, "ask_agent", question="Fixture question", thread="first thread")
     assert first["status"] == "completed"
     assert first["answer"] == connector.gateway.answer

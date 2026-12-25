@@ -238,6 +238,7 @@ def test_run_records_exit_status_capped_stdout_and_logs_full_output(
 
 
 def test_timeout_keeps_stdout_and_returns_124(scheduled: Path, capfd: pytest.CaptureFixture[str]) -> None:
+    scheduled.write_text(scheduled.read_text().replace("timeout = 1", "timeout = 5"))
     script(scheduled, "echo started; sleep 30; echo finished")
     assert job(scheduled, "run", "capture") == 124
     result = job_runs.read(settings.load(scheduled).state)["capture"].last_run

@@ -68,7 +68,7 @@ def run_process(
             stdout, stderr = process.communicate(input_text, timeout=timeout_seconds)
         except subprocess.TimeoutExpired:
             _stop_process_group(process)
-            stdout, stderr = process.communicate()
+            stdout, stderr = _drain(process)
             return CommandResult(stdout, stderr, process.returncode or 124, time.monotonic() - started, True)
     except BaseException:
         _stop_process_group(process)
@@ -158,23 +158,37 @@ def _start_process(
     )
 
 
+def _drain(process: subprocess.Popen[str]) -> tuple[str, str]:
+    """What a stopped command wrote. A process that left its group can hold the pipes open for as long as it runs."""
+    try:
+        return process.communicate(timeout=5)
+    except subprocess.TimeoutExpired as held:
+        for pipe in (process.stdout, process.stderr):
+            if pipe is not None:
+                pipe.close()
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=5)
+        # Popen hands the partial output back undecoded, whatever its text setting.
+        stdout, stderr = (
+            part.decode(errors="replace") if isinstance(part, bytes) else part or ""
+            for part in (held.stdout, held.stderr)
+        )
+        return stdout, stderr
+
+
 def cancel_processes(cancellation: Cancellation) -> None:
     stopped, lock, groups = cancellation
     with lock:
         stopped.set()
         for group in groups:
-            with suppress(ProcessLookupError):
+            with suppress(ProcessLookupError, PermissionError):
                 os.killpg(group, signal.SIGKILL)
 
 
 def _stop_process_group(process: subprocess.Popen[str] | subprocess.Popen[bytes]) -> None:
-    try:
+    # macOS answers EPERM, not ESRCH, for a group whose members have all exited and wait to be reaped.
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return
-    with suppress(subprocess.TimeoutExpired):
-        process.wait(timeout=5)
-    try:
+        with suppress(subprocess.TimeoutExpired):
+            process.wait(timeout=5)
         os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return

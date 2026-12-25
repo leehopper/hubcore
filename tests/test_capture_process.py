@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -64,3 +65,19 @@ def test_cancellation_stops_live_work_and_refuses_later_launches(tmp_path: Path)
         assert future.result(timeout=5).exit_code != 0
     result = run_process([str(tmp_path / "must-not-launch")], tmp_path, "", {}, 1, cancellation)
     assert (result.exit_code, result.stderr) == (130, "cancelled")
+
+
+def test_a_command_that_exits_and_leaves_its_pipes_held_still_times_out(tmp_path: Path) -> None:
+    leaver = "import subprocess; print('out', flush=True); subprocess.Popen(['sleep', '40'], start_new_session=True)"
+    result = run_process([sys.executable, "-c", leaver], tmp_path, "", os.environ, 1)
+    assert (result.timed_out, result.stdout) == (True, "out\n")
+    assert result.elapsed_seconds < 30
+
+
+def test_cancelling_a_command_that_has_just_exited_is_quiet() -> None:
+    # Not yet waited for, so its group still exists with nothing in it to signal.
+    process = subprocess.Popen(["true"], stdout=subprocess.PIPE, start_new_session=True)
+    assert process.stdout is not None and process.stdout.read() == b""
+    time.sleep(0.2)
+    cancel_processes((Event(), Lock(), {process.pid}))
+    assert process.wait(timeout=5) == 0
