@@ -651,6 +651,44 @@ def _reread_reply(
     return selected, targets.keys() - resolved, replacements
 
 
+def _unrepeated(
+    settings: Settings, db: sqlite3.Connection, source: Source, records: list[tuple[int, Record]]
+) -> list[tuple[int, Record]]:
+    """Leave out what an earlier version of this source already filed: the same kind, on the same old words.
+
+    A later version reaches the writer whole, so it can record talk that was read before. Old words under
+    another kind stay, because a new reply such as "yes" can turn a filed proposal into a decision.
+    """
+    earlier = versions.read_before(settings, db, source) if records else None
+    latest = versions.cited_text(settings, source) if earlier is not None else None
+    if earlier is None or latest is None:
+        return records
+    text = versions.body(latest)
+    flags = versions.new_lines(earlier, text) or []
+    # A break stands in for each run of old lines, so only a quote that touches no old line is found here.
+    new = normalize_quote(
+        "\n".join(line if flag else "\0" for line, flag in zip(text.splitlines(), flags, strict=False))
+    )
+    old = normalize_quote(versions.body(earlier))
+    quotes = {position: normalize_quote(record.quote) for position, record in records}
+    again = {position for position, quote in quotes.items() if quote and quote in old and quote not in new}
+    if not again:
+        return records
+    filed = [
+        (record.kind, normalize_quote(record.quote))
+        for path, line, (source_id, version) in cited_lines(settings)
+        if source_id == source.source_id
+        and version != source.version
+        and (record := parse(line, path.parent.parent.name)) is not None
+    ]
+    return [
+        (position, record)
+        for position, record in records
+        if position not in again
+        or not any(kind == record.kind and _same_evidence(quotes[position], quote) for kind, quote in filed)
+    ]
+
+
 def _writer_trailer(
     settings: Settings, source: Source, writer_family: str, filed: list[Filing], records: list[Record]
 ) -> str:
@@ -862,6 +900,11 @@ def publish(
                         kept += 1
                 accepted = {position for position, _ in selected}
                 invalid = tuple(refusal for refusal in invalid if refusal.position in accepted)
+            elif capture is None:
+                selected = _unrepeated(settings, db, current, selected)
+                if records and not selected and not invalid:
+                    queue.settle(db, source.source_id, source.version, "skipped", queue.NOTHING_NEW, now=now)
+                    return PublishResult("skipped")
             proposed = [record for _, record in selected]
             if history is not None:
                 refusals = _history_checks(settings, currents, selected, invalid, now)

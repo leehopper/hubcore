@@ -19,7 +19,7 @@ from hubcore.cli import main
 from hubcore.layout import Subject, subjects
 from hubcore.publish import _validate, publish, published_writers
 from hubcore.reader import timeline
-from hubcore.records import Record, record_id, record_path, render
+from hubcore.records import Record, cited_lines, record_id, record_path, render
 from hubcore.scope import add_subject, commit_subjects
 from hubcore.settings import Settings
 from hubcore.topics import Growth, grow, open_topics
@@ -1777,6 +1777,36 @@ def test_a_later_version_is_read_for_what_it_adds(
     assert call(settings_path, "intake", "--stats") == 0
     assert json.loads(capsys.readouterr().out)["calls"] == 0
     assert state(hub, third).state == "skipped" and state(hub, third).reason == queue.NOTHING_NEW
+
+
+def test_a_later_version_files_no_old_words_twice(hub: Settings, settings_path: Path) -> None:
+    def statements() -> list[str]:
+        return sorted(line.split("] ")[1].split(" Quote:")[0] for _, line, _ in cited_lines(hub))
+
+    model(
+        settings_path,
+        "quote = 'We agreed to proceed with the plan'\n"
+        "new = dict(quote='We will ship the release on Friday', statement='The release ships on Friday.')\n"
+        "old = dict(quote=quote, statement='They ' + ('settled on' if 'Bob:' in prompt else 'chose') + ' the plan.')\n"
+        "records = [record(**old)] + ([record(**new)] if 'Bob:' in prompt else [])\n"
+        "records += [record(quote=quote, statement='Cara took the plan on.', kind='commitment')] "
+        "if 'Dan:' in prompt else []\n"
+        "reply = dict(outcome='records', records=records)",
+    )
+    first = "Alice: We agreed to proceed with the plan.\n"
+    second = first + "\nBob: We will ship the release on Friday.\n"
+    for text in (first, second):
+        rewritten(hub, "thread", text)
+        assert call(settings_path, "intake") == 0
+    assert statements() == ["The release ships on Friday.", "They chose the plan."]
+    # Old words can carry something new when a later reply changes what they amount to.
+    rewritten(hub, "thread", second + "\nDan: Yes, please.\n")
+    assert call(settings_path, "intake") == 0
+    assert statements() == ["Cara took the plan on.", "The release ships on Friday.", "They chose the plan."]
+    # A version whose records all repeat filed ones is settled as holding nothing new.
+    last = rewritten(hub, "thread", second + "\nDan: Yes, please.\n\nEve: Thanks.\n")
+    assert call(settings_path, "intake") == 0
+    assert (state(hub, last).state, state(hub, last).reason) == ("skipped", queue.NOTHING_NEW)
 
 
 def test_a_version_replaced_before_it_was_read_is_not_compared_with(hub: Settings, settings_path: Path) -> None:
