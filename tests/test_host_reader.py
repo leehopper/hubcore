@@ -740,3 +740,15 @@ def test_hub_read_hands_back_a_header_block_as_written(settings: Settings, setti
     assert run_cli(settings_path, "header", "--", "people/bare.md")[1]["text"] == ""
     assert run_cli(settings_path, "header", "--", "people/none.md")[1]["code"] == "missing"
     assert run_cli(settings_path, "header", "--", "secret/x.md")[1]["code"] == "refused"
+
+
+def test_page_mentions_show_the_filing_title_and_source(view: reader.Hub) -> None:
+    target = write_subject(view.settings, "Proceed with step", "project", "shared")
+    filed = write_subject(view.settings, "Trial run", "project", "shared")
+    file_records(view.settings, filed.uid, (4,))
+    refresh(view)
+    page = target.path.relative_to(view.settings.root).as_posix()
+    answer = reader.read_page(view, page, 1, 0)
+    assert "mentions of Proceed with step" in answer.text
+    assert "2026-11-04 [decision] The team will proceed with step 4." in answer.text
+    assert "| Trial run | sources/south/talk.txt" in answer.text

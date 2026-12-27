@@ -182,6 +182,7 @@ class Reader:
     latest: int = 0
     # How many of its documents, newest first, a subject's page opens with; none when zero.
     documents: int = 0
+    mentions: int = 10
     retired_tree: str = ""
     citation_rewrites: tuple[CitationRewrite, ...] = ()
     archive_pattern: re.Pattern[str] | None = None
@@ -853,6 +854,7 @@ def _history(data: dict) -> History:
 def _reader(data: dict) -> Reader:
     table = _table(data, "reader", optional=True)
     counts = [_value(table, key, int, "reader", 0) for key in ("records", "latest", "documents")]
+    counts.append(_value(table, "mentions", int, "reader", 10))
     if min(counts) < 0:
         raise SettingsError("reader: counts must not be negative")
     tree = _value(table, "retired_tree", str, "reader") if "retired_tree" in table else ""

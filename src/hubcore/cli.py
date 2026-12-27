@@ -866,8 +866,20 @@ def _reader_command(settings: Settings, args: argparse.Namespace) -> int:
             print(json.dumps(asdict(vectors.EmbedStats())))
         return 0
     if args.command == "timeline":
-        records = reader.timeline(settings, reader.subject_id(settings, args.subject), args.since, args.until)
-        print(json.dumps({"records": [asdict(record) for record in records]}, default=str))
+        uid = reader.subject_id(settings, args.subject)
+        records = reader.timeline(settings, uid, args.since, args.until)
+        output = {"records": [asdict(record) for record in records]}
+        if settings.reader.mentions:
+            # The records come from their files, so an index that cannot answer costs only the mentions.
+            try:
+                with closing(index.open_db(settings)) as db:
+                    mentions = reader.mentions_for(settings, db, uid, args.since, args.until, subjects(settings))
+            except (sqlite3.Error, OSError):
+                mentions = ()
+                print("timeline: mentions left out, the index cannot be read", file=sys.stderr)
+            if mentions:
+                output["mentions"] = [asdict(hit) for hit in mentions]
+        print(json.dumps(output, default=str))
         return 0
     if args.command == "search":
         # An index that cannot answer is an error, never an empty result: empty means nothing matched.

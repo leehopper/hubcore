@@ -114,9 +114,10 @@ def without_withheld(text: str, current: str) -> str:
     if not markers:
         return text
     present = {identifier for identifier, _, _ in now}
-    kept = []
+    # The old title can repeat words from a withheld turn.
+    kept = [now[0][2]]
     hidden = False
-    for identifier, _, block in _turns(text):
+    for identifier, _, block in _turns(text)[1:]:
         # A long turn's further parts leave the file with it, so they are in the older version alone.
         hidden = identifier in markers or (hidden and identifier not in present)
         if identifier in markers:

@@ -230,12 +230,12 @@ def _document_header(hub: Hub, page: documents.Document) -> str:
     return "\n".join([*lines, "---"])
 
 
-def _record_lines(hub: Hub, records: tuple[RecordHit, ...]) -> list[str]:
+def _record_lines(hub: Hub, records: tuple[RecordHit, ...], heading: str = "") -> list[str]:
     """Matching records as one line each; records in a refused folder are left out."""
     shown = [hit for hit in records if allowed(hub, hit.path)]
     if not shown:
         return []
-    lines = [f"records: {len(shown)} dated statements, each with its subject and where it is from"]
+    lines = [heading or f"records: {len(shown)} dated statements, each with its subject and where it is from"]
     for hit in shown:
         origin = hit.source if hit.source and allowed(hub, hit.source) else f"{hit.path}:{hit.line}"
         lines.append(f"{hit.day} [{hit.label}] {hit.statement} | {hit.subject or 'no subject'} | {origin}")
@@ -255,6 +255,7 @@ def _opening(hub: Hub, latest: reader.Latest) -> str:
     if not latest.subject and not latest.notes:
         return ""
     lines = [*_record_opening(hub, latest), *_document_opening(hub, latest), *_note_opening(hub, latest)]
+    lines.extend(_record_lines(hub, latest.mentions, f"[mentions of {latest.title} filed elsewhere, newest first]"))
     return "\n".join([*lines, "[page]"]) + "\n" if lines else ""
 
 

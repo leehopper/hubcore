@@ -4,16 +4,17 @@ import json
 import re
 import sqlite3
 from collections.abc import Callable, Mapping
+from contextlib import closing, nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from functools import cached_property
 from pathlib import Path
 
-from hubcore import documents, queue, retirement, search, versions
+from hubcore import documents, people, queue, retirement, search, versions
 from hubcore.index import header_end
-from hubcore.layout import Subject, header_fields, source_folders, subjects, topic_key
+from hubcore.layout import Subject, filing_refusal, header_fields, source_folders, subjects, topic_key
 from hubcore.page_window import bounded_lines
-from hubcore.records import Record, label, parse, read_records, record_path
+from hubcore.records import Record, label, normalize_quote, parse, read_records, record_path
 from hubcore.settings import Settings
 
 
@@ -75,6 +76,7 @@ class Latest:
     documents: tuple[DocumentLine, ...] = ()
     documents_left: int = 0
     folded_days: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    mentions: tuple[search.RecordHit, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -435,16 +437,22 @@ def latest(
         header = header_fields((settings.root / path).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         return Latest()
-    if count < 1 and document_count < 1:
+    wanted = count > 0 or document_count > 0
+    if not wanted and not settings.reader.mentions:
+        return Latest()
+    own = header.get("uid", "") if "type" in header and "scope" in header else ""
+    if not wanted and not (own or header.get("subject")):
         return Latest()
     known = subjects(settings)
-    own = header.get("uid", "") if "type" in header and "scope" in header else ""
-    notes, note_count = _notes(settings, db, path, own if own in known else "", count)
+    notes, note_count = _notes(settings, db, path, own if own in known else "", count) if wanted else ([], 0)
     subject = known.get(own) or known.get(header.get("subject", ""))
     if subject is not None and subject.status == "folded":
         subject = known.get(subject.into)
     if subject is None:
         return Latest(notes=tuple(notes), note_count=note_count)
+    mentions = mentions_for(settings, db, subject.uid, date.min, date.max, known)
+    if not wanted and not mentions:
+        return Latest()
     shelf, left = subject_documents(settings, subject.uid, document_count)
     found = timeline(settings, subject.uid, date.min, date.max) if count > 0 else []
     per_day: dict[str, int] = {}
@@ -467,7 +475,9 @@ def latest(
     )
     per_day_newest = tuple(sorted(per_day.items(), reverse=True)[:days])
     folded_days = tuple((day, tuple(sorted(filed_under[day]))) for day, _ in per_day_newest if day in filed_under)
-    return Latest(subject.uid, subject.title, lines, per_day_newest, tuple(notes), note_count, shelf, left, folded_days)
+    return Latest(
+        subject.uid, subject.title, lines, per_day_newest, tuple(notes), note_count, shelf, left, folded_days, mentions
+    )
 
 
 def subject_documents(settings: Settings, subject_id: str, count: int) -> tuple[tuple[DocumentLine, ...], int]:
@@ -604,7 +614,7 @@ def read(
     lines = lines[end:] + lines[:end]
     window = _window(path, lines, offset, limit)
     # The records and documents open the page, so they come with its first part only.
-    wanted = records > 0 or document_count > 0
+    wanted = records > 0 or document_count > 0 or settings.reader.mentions > 0
     opening = latest(settings, db, path, records, document_count=document_count) if offset == 1 and wanted else Latest()
     return replace(window, latest=opening)
 
@@ -791,7 +801,7 @@ def timeline(settings: Settings, subject_id: str, since: date, until: date) -> l
         raise ValueError("timeline: since must not follow until")
     known = subjects(settings)
     taken = {(root, topic_key(title)) for subject in known.values() for root, title in subject.topics}
-    read_with = {subject_id} | {s.uid for s in known.values() if s.status == "folded" and s.into == subject_id}
+    read_with = _read_with(subject_id, known)
     records: list[Record] = []
     for uid in sorted(read_with):
         records += [r for r in read_records(settings, uid) if not r.topic or (uid, topic_key(r.topic)) not in taken]
@@ -801,3 +811,89 @@ def timeline(settings: Settings, subject_id: str, since: date, until: date) -> l
             mine = {topic_key(title) for other, title in grew_from if other == root}
             records += [r for r in read_records(settings, root) if topic_key(r.topic) in mine]
     return sorted((r for r in records if since <= r.day <= until), key=lambda record: record.day)
+
+
+def _read_with(uid: str, known: Mapping[str, Subject]) -> set[str]:
+    return {uid} | {s.uid for s in known.values() if s.status == "folded" and s.into == uid}
+
+
+def _names(subject: Subject) -> list[str]:
+    return [" ".join(name.split()) for name in (subject.title, *subject.aliases)]
+
+
+def _mention_names(uid: str, known: Mapping[str, Subject]) -> list[str]:
+    """The names that count as a mention, a folded subject's included: no first name alone and no short word."""
+    names = []
+    for subject in (known[key] for key in sorted(_read_with(uid, known))):
+        for name in _names(subject):
+            if subject.type == "person" and not people.full_name(name):
+                continue
+            if " " not in name and len(name) < 5:
+                continue
+            if any(c.isalnum() for c in name) and name not in names:
+                names.append(name)
+    return names
+
+
+def _mention_source(db: sqlite3.Connection | None, record: Record, filed: Subject, target: Subject) -> str | None:
+    """None hides the record. An empty path means the filing scopes agree but the citation is unavailable."""
+    row = None
+    if db is not None:
+        with suppress(sqlite3.Error):
+            row = db.execute(
+                "SELECT scope, path FROM source_versions WHERE source_id = ? AND version = ?",
+                (record.source_id, record.version),
+            ).fetchone()
+    if row is None or not row[0] or row[0] == queue.RECOVERED:
+        return "" if filed.scope == target.scope else None
+    scope, path = row
+    return None if filing_refusal(target, scope) else path
+
+
+def mentions_for(
+    settings: Settings, db: sqlite3.Connection, uid: str, since: date, until: date, known: Mapping[str, Subject]
+) -> tuple[search.RecordHit, ...]:
+    limit = settings.reader.mentions
+    subject = known.get(uid)
+    if not limit or subject is None or not (names := _mention_names(uid, known)):
+        return ()
+    # The index includes quotes and citations. Verify the words against the statement alone.
+    query = "text : (" + " OR ".join('"' + name.replace('"', '""') + '"' for name in names) + ")"
+    folded = sorted({normalize_quote(name) for name in names})
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, folded)) + r")(?!\w)")
+    rows = db.execute(
+        "SELECT chunk.path, chunk.line, fts.text FROM fts JOIN record ON record.chunk_id = fts.rowid "
+        "JOIN chunk ON chunk.id = record.chunk_id WHERE fts MATCH ? AND record.day BETWEEN ? AND ? "
+        "ORDER BY record.day DESC, chunk.id DESC",
+        (query, since.isoformat(), until.isoformat()),
+    )
+    owners = {(root, topic_key(title)): s.uid for s in known.values() for root, title in s.topics}
+    included = _read_with(uid, known)
+    try:
+        sources = queue.open_db(settings, readonly=True)
+    except sqlite3.Error:
+        sources = None
+    lines = []
+    with closing(sources) if sources is not None else nullcontext():
+        for path, line, text in rows:
+            folder = Path(path).parts[-3]
+            filed = known.get(folder)
+            record = parse(text, folder)
+            if not filed or not record or not pattern.search(normalize_quote(record.statement)):
+                continue
+            # A subject whose own name holds this one is a namesake or a longer title: its records are its own.
+            if any(pattern.search(normalize_quote(name)) for name in _names(filed)):
+                continue
+            if owners.get((folder, topic_key(record.topic)), folder) in included:
+                continue
+            source = _mention_source(sources, record, filed, subject)
+            if source is None:
+                continue
+            lines.append(
+                search.RecordHit(
+                    path, line, filed.title, record.day.isoformat(), label(record), record.statement, source
+                )
+            )
+            if len(lines) == limit:
+                break
+    return tuple(lines)

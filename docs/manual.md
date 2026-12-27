@@ -154,6 +154,8 @@ The endpoint receives `{"model":"embeddinggemma:300m","input":["peas"],"truncate
 
 For agent access use `hub-read --settings /path/to/hub.toml search peas` or launch the read-only MCP server with `hub-reader --settings /path/to/hub.toml`. The host confines reads to the hub and refuses dot paths and `_pending`. Use `hub-read --settings /path/to/hub.toml list sources` to browse and `header sources/seed-order.md` to inspect a header.
 
+Subject pages and timelines list mentions from the search index, newest first, with the title each record was filed under. Run `hub index` after filing. The statement must contain the title or an alias as whole words, ignoring case, or those of a subject folded into this one. People require a full name. Single words shorter than five characters are skipped. Records filed under a subject whose own title or alias holds the name, a namesake or a longer title, are left out. A timeline prints without mentions, with a line on stderr, when the index cannot be read. The source version must qualify for filing under the subject. If its scope is unavailable, both subjects must have the same scope.
+
 For citations into saved revisions see [reader settings](sources.md#settings-for-hubs-with-older-files).
 
 **[reader] and [host]**
@@ -162,6 +164,7 @@ For citations into saved revisions see [reader settings](sources.md#settings-for
 | --- | --- | --- | --- |
 | `reader.records` | 0 | `6` | Matching records beside search hits. |
 | `reader.latest` | 0 | `20` | Recent records at the start of a subject. |
+| `reader.mentions` | 10 | `5` | Newest records filed elsewhere that name the subject. Set to 0 to hide them. |
 | `reader.documents` | 0 | `5` | Recent documents on a subject. |
 | `host.refused` | [] | `["private"]` | Extra path prefixes to exclude. |
 | `host.night_log` | `hub.state/nightly.jsonl` | `"/path/to/log/night.jsonl"` | Nightly results file. |

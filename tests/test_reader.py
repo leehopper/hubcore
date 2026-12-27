@@ -12,7 +12,7 @@ import pytest
 
 from hubcore import documents, index, queue, reader
 from hubcore.cli import main
-from hubcore.layout import new_subject_id, subjects, write_subject
+from hubcore.layout import Subject, new_subject_id, subjects, update_subject_header, write_subject
 from hubcore.publish import publish
 from hubcore.records import Record, record_path, render
 from hubcore.search import _rows, record_hits, search
@@ -724,3 +724,141 @@ def test_a_subject_page_lists_its_documents_and_those_of_subjects_folded_into_it
     listed = json.loads(capsys.readouterr().out)["latest"]
     assert [d["path"] for d in listed["documents"]] == [newest, middle, old]
     assert listed["documents_left"] == 0
+
+
+def _mention(hub: Settings, filed: Subject, day: int, statement: str, scope: str = "", topic: str = "") -> None:
+    version = f"{day:016x}"
+    record = Record(
+        filed.uid, date(2026, 1, day), "status", statement, "Seed order", "notes:batch", version, topic=topic
+    )
+    if scope:
+        source = queue.Source(record.source_id, version, "notes", f"sources/{day}.md", scope, datetime.now(UTC))
+        with closing(queue.open_db(hub)) as db:
+            assert queue.enqueue(db, source)
+    path = record_path(hub, record)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render(record) + "\n", encoding="utf-8")
+
+
+def test_mentions_follow_the_cited_version_across_shared_filings(hub: Settings, db: sqlite3.Connection) -> None:
+    target = write_subject(hub, "Seed order", "project", "scope-a")
+    other = write_subject(hub, "Seed order", "project", "scope-b")
+    shared = write_subject(hub, "Stock list", "project", "shared")
+    _mention(hub, other, 1, "Seed order confirmed.", "scope-b")
+    _mention(hub, shared, 2, "Seed order placed.", "scope-a")
+    _mention(hub, shared, 3, "Seed order revised.", "scope-b")
+    _mention(hub, shared, 4, "Seed order pending.")
+    _mention(hub, other, 5, "Seed order delayed.")
+    local = write_subject(hub, "Purchasing", "project", "scope-a")
+    _mention(hub, local, 6, "Seed order arrived.")
+    index.refresh(hub, db)
+    page = target.path.relative_to(hub.root).as_posix()
+    hits = reader.read(hub, db, page).latest.mentions
+    assert [(hit.statement, hit.subject, hit.source) for hit in hits] == [
+        ("Seed order arrived.", local.title, ""),
+        ("Seed order placed.", shared.title, "sources/2.md"),
+    ]
+    assert [hit.day for hit in reader.read(hub, db, other.path.relative_to(hub.root).as_posix()).latest.mentions] == [
+        "2026-01-03"
+    ]
+
+
+def test_mentions_match_whole_names_only_in_statements(hub: Settings, db: sqlite3.Connection) -> None:
+    target = write_subject(hub, "Seed order", "project", "shared")
+    target.path.write_bytes(update_subject_header(target, aliases=("Plant list", "May")))
+    person = write_subject(hub, "First Surname", "person", "shared")
+    person.path.write_bytes(update_subject_header(person, aliases=("First",)))
+    filed = write_subject(hub, "Supplies", "project", "shared")
+    _mention(hub, filed, 1, "The PLANT LIST is ready.")
+    _mention(hub, filed, 2, "First revised the seed orders.")
+    _mention(hub, filed, 3, "First Surname may reply.")
+    _mention(hub, filed, 4, "The seed order is on the plant list.")
+    index.refresh(hub, db)
+    assert [hit.day for hit in reader.read(hub, db, target.path.relative_to(hub.root).as_posix()).latest.mentions] == [
+        "2026-01-04",
+        "2026-01-01",
+    ]
+    assert [hit.day for hit in reader.read(hub, db, person.path.relative_to(hub.root).as_posix()).latest.mentions] == [
+        "2026-01-03"
+    ]
+
+
+def test_mentions_skip_the_whole_timeline_before_limiting(
+    hub: Settings, db: sqlite3.Connection, settings_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_subject(hub, "General work", "root", "shared")
+    target = write_subject(hub, "Seed order", "project", "shared", topics=((root.uid, "Supplies"),))
+    folded = write_subject(hub, "Old plan", "project", "shared")
+    assert fold(hub, folded.uid, target.uid).code == "folded"
+    filed = write_subject(hub, "Delivery", "project", "shared")
+    for day in range(1, 12):
+        _mention(hub, filed, day, f"Seed order update {day}.")
+    _mention(hub, target, 12, "Seed order started.")
+    _mention(hub, folded, 13, "Seed order changed.")
+    _mention(hub, root, 14, "Seed order completed.", topic="Supplies")
+    index.refresh(hub, db)
+    page = target.path.relative_to(hub.root).as_posix()
+    opening = reader.read(hub, db, page, records=1).latest
+    assert len(opening.mentions) == 10
+    assert [hit.day for hit in opening.mentions] == [f"2026-01-{day:02}" for day in range(11, 1, -1)]
+    assert not reader.read(hub, db, page, offset=2).latest.mentions
+    base = settings_path.read_text(encoding="utf-8")
+    settings_path.write_text(base + "[reader]\nmentions = 1\n", encoding="utf-8")
+    assert len(reader.read(load(settings_path), db, page).latest.mentions) == 1
+    capsys.readouterr()
+    assert (
+        main(
+            ["--settings", str(settings_path), "timeline", target.uid, "--since", "2026-01-01", "--until", "2026-01-03"]
+        )
+        == 0
+    )
+    assert [hit["day"] for hit in json.loads(capsys.readouterr().out)["mentions"]] == ["2026-01-03"]
+    settings_path.write_text(base + "[reader]\nmentions = 0\n", encoding="utf-8")
+    assert not reader.read(load(settings_path), db, page, records=1).latest.mentions
+
+
+def test_mentions_leave_out_a_namesake_and_a_longer_title_and_keep_a_folded_name(
+    hub: Settings, db: sqlite3.Connection
+) -> None:
+    target = write_subject(hub, "Pat O\u2019Brien", "person", "shared")
+    namesake = write_subject(hub, "Pat O\u2019Brien", "person", "shared")
+    order = write_subject(hub, "Seed order", "project", "shared")
+    longer = write_subject(hub, "Seed order pipeline", "project", "shared")
+    folded = write_subject(hub, "Old plan", "project", "shared")
+    assert fold(hub, folded.uid, order.uid).code == "folded"
+    filed = write_subject(hub, "Delivery", "project", "shared")
+    _mention(hub, namesake, 1, "Pat O'Brien resigned.")
+    _mention(hub, filed, 2, "Pat O'Brien will reply.")
+    _mention(hub, longer, 3, "The seed order pipeline is slow.")
+    _mention(hub, longer, 4, "The seed order pipeline waits on the seed order.")
+    _mention(hub, filed, 5, "The Old plan is delayed.")
+    index.refresh(hub, db)
+
+    def days(subject: Subject) -> list[str]:
+        return [hit.day for hit in reader.read(hub, db, subject.path.relative_to(hub.root).as_posix()).latest.mentions]
+
+    assert days(target) == ["2026-01-02"]
+    assert days(order) == ["2026-01-05"]
+
+
+def test_a_timeline_without_an_index_still_prints_its_records(
+    hub: Settings, settings_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = write_subject(hub, "Seed order", "project", "shared")
+    _mention(hub, target, 1, "Seed order started.")
+    (hub.state / "index.sqlite").unlink(missing_ok=True)
+    capsys.readouterr()
+    command = [
+        "--settings",
+        str(settings_path),
+        "timeline",
+        target.uid,
+        "--since",
+        "2026-01-01",
+        "--until",
+        "2026-01-02",
+    ]
+    assert main(command) == 0
+    answer = capsys.readouterr()
+    assert "mentions left out" in answer.err
+    assert [r["statement"] for r in json.loads(answer.out)["records"]] == ["Seed order started."]
