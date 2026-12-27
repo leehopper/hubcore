@@ -81,6 +81,7 @@ from hubhost.slack_inventory import (
     read_inventory,
 )
 from hubhost.slack_job import Channel
+from hubhost.slack_settings import SlackSettings
 from hubhost.slack_shares import file_shares
 from hubhost.slack_text import scrub_field
 from hubhost.untrusted_text import neutralize_fence, safe_header
@@ -1100,6 +1101,14 @@ def scan_mirrors(vault: Path, *, since: str = "", channel: str = "", ts: str = "
     return items
 
 
+def unblocked(config: SlackSettings, items: list[WorkItem], blocks: list[str]) -> list[WorkItem]:
+    """Leave out files of a conversation blocked after its threads were captured, by the rules capture follows."""
+    channels = {str(item.fm.get("slack_channel") or "") for item in items if not sac.is_dm_mirror(item.mirror)}
+    dms = {str(item.fm.get("slack_channel") or "") for item in items if sac.is_dm_mirror(item.mirror)}
+    kept = {*sf.resolve_channels(channels, [], blocks), *sf.resolve_dms(dms, [], blocks, sf.known_dms(config, dms))}
+    return [item for item in items if str(item.fm.get("slack_channel") or "") in kept]
+
+
 # ── ledger lane ──────────────────────────────────────────────────────────────
 def _attempt_count(bucket: dict, key: str) -> int:
     row = bucket.get(key)
@@ -1401,6 +1410,7 @@ def run(ctx: Ctx, args: argparse.Namespace) -> int:
 
     ledger_p = ctx.config.ledger
     items = scan_mirrors(ctx.vault, since=args.since or "", channel=args.channel or "", ts=args.ts or "")
+    items = unblocked(config, items, allow.sections["block"])
     todo = image_work(ctx, args, items, ledger_p)
     if ctx.saved_html_only:
         todo = [item for item in todo if item.reextract_original]

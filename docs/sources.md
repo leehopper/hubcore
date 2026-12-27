@@ -321,7 +321,7 @@ Match the project directory name saved by Claude Code. Check the scope on a prev
 
 `hub-sessions --since 2026-06-01 --until 2026-06-07 --dry-run` checks an inclusive week. `--offer hermes` queues display turns, `--offer cc` queues coding days and `--offer none` files without queue offers. These flags leave capture selection to the input tables.
 
-Mark a Telegram or desktop turn with `hub-sessions withhold --turn TURN_ID`. Use `--latest-owner-turn` for the most recent verified owner turn. Mark desktop turns before filing. Telegram can update a filed day. Git retains committed words.
+Mark a Telegram or desktop turn with `hub-sessions withhold --turn TURN_ID`. Use `--latest-owner-turn` for the most recent verified owner turn. The next run takes a marked turn out of a day already filed. Records already drawn from the turn stay until you withdraw them. Git retains committed words.
 
 ### Desktop and board files
 

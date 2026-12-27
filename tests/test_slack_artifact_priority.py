@@ -63,3 +63,30 @@ def test_cap_selects_newest_untried_occurrence(
     args = argparse.Namespace(since="", channel="", ts="", max_objects=1, retry_transient=False)
     check(run(slack_artifact_fetch.Ctx(vault=vault, config=config_at(home)), args), 0)
     check(attempted, ["https://example.com/new"])
+
+
+def test_a_conversation_blocked_after_capture_is_not_fetched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home, vault = tmp_path / "home", tmp_path / "vault"
+    (home / "capture").mkdir(parents=True)
+    (home / "capture/channels.md").write_text("## block\nC0BLOCKED1\nD0BLOCKED1\n")
+    artifact_settings(home, vault)
+    vault.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("HERMES_VAULT", str(vault))
+    monkeypatch.delenv("SLACK_USER_TOKEN", raising=False)
+    git(vault, "init", "-q")
+    for tree, channel in (("ch", "C0BLOCKED1"), ("ch", "C0OPEN0001"), ("dm", "D0BLOCKED1"), ("dm", "D0OPEN0001")):
+        path = vault / f"raw/slack/{tree}/2026/10/14/{channel.lower()}-1791970000.000001.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        occ = Occurrence(occ=1, kind=KIND_URL, msg_ts="1791970000.000001", url=f"https://example.com/{channel}")
+        path.write_text(f"---\nslack_channel: {channel}\n{serialize_inventory([occ])}---\n")
+    attempted = []
+
+    def fetch(occ: Occurrence, _ctx: object) -> object:
+        attempted.append(occ.url)
+        return slack_artifact_fetch.Fetched(reason=sac.REASON_NETWORK, detail="fixture unavailable")
+
+    monkeypatch.setattr(slack_artifact_fetch, "fetch_occurrence", fetch)
+    args = argparse.Namespace(since="", channel="", ts="", max_objects=9, retry_transient=False)
+    check(slack_artifact_fetch.run(slack_artifact_fetch.Ctx(vault=vault, config=config_at(home)), args), 0)
+    check(sorted(attempted), ["https://example.com/C0OPEN0001", "https://example.com/D0OPEN0001"])

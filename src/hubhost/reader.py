@@ -211,10 +211,8 @@ def header(hub: Hub, path: str) -> Answer:
     target = confined(hub, path)
     if not target.is_file():
         return Answer("missing", "", path)
-    relative = target.relative_to(hub.settings.root.resolve()).as_posix()
-    folder = Path(hub.settings.layout.documents).as_posix().strip("/")
-    if relative.casefold().startswith(folder.casefold() + "/"):
-        page = _document_page(hub, f"{folder}/{relative[len(folder) + 1 :]}")
+    if spelling := _document_spelling(hub, target):
+        page = _document_page(hub, spelling)
         return Answer("ok", _document_header(hub, page) if page is not None else "", path)
     with target.open("rb") as stream:
         text = stream.read(HEADER_CAP_BYTES).decode("utf-8", errors="replace")
@@ -459,6 +457,8 @@ def read_page(hub: Hub, path: str, offset: int, limit: int, version: str = "", v
     if view and view not in VIEWS:
         return _ok(f"(view is one of {', '.join(VIEWS)})")
     file = confined(hub, path)
+    if file.is_file():
+        path = _document_spelling(hub, file) or path
     if file.is_file() or (version and not file.is_dir() and reader.is_source_path(hub.settings, path)):
         return _read_file(hub, path, offset, limit, (version, view))
     if (citation := reader.source_citation(hub.settings, path)) is not None:
@@ -503,6 +503,21 @@ def _read_plain(hub: Hub, path: str, offset: int, limit: int, chosen: tuple[str,
     return Answer("ok", _opening(hub, reply.latest) + text, reply.path)
 
 
+def _document_spelling(hub: Hub, file: Path) -> str:
+    """The path a file in the documents folder is listed under, or empty for any other file.
+
+    `documents//x.md` and, where the disk ignores case, `Documents/x.md` open the same page.
+    """
+    folder = Path(hub.settings.layout.documents).as_posix().strip("/")
+    relative = file.relative_to(hub.settings.root.resolve()).as_posix()
+    inside = relative.casefold().startswith(folder.casefold() + "/")
+    name = relative[len(folder) + 1 :]
+    listed = file.with_name(f"{file.stem.upper()}.md")
+    if documents.DOCUMENT_ID.fullmatch(listed.stem) and listed.is_file() and listed.samefile(file):
+        name = name[: -len(listed.name)] + listed.name
+    return f"{folder}/{name}" if inside else ""
+
+
 def _document_page(hub: Hub, path: str) -> documents.Document | None:
     """The document page at the path, or None for any other file, or a page not in the core's form."""
     folder = Path(hub.settings.layout.documents).as_posix().rstrip("/")
@@ -532,7 +547,7 @@ def _read_document(
     sensitive = any(share.sensitive for share in shares)
     if known is None:
         body, footer = f"(this document has no version {wanted}; its versions are listed below)", ""
-    elif not all(allowed(hub, file) for file in (known.extract, known.original) if file):
+    elif not all(allowed(hub, file) for file in _version_paths(hub, known)):
         body, footer = f"(version {known.sha[:16]} is in a folder this reader does not open)", ""
         if view == "image":
             return Answer("no_image_page", body)
@@ -556,6 +571,16 @@ def _read_document(
     lead = f"[document: {page.title}; version {sha[:16]}{mark} of {len(versions)}, as {view}{flag}]"
     listing = _version_list(hub, versions, shares, page.latest)
     return _ok("\n".join(part for part in (lead, body, *listing, footer) if part))
+
+
+def _version_paths(hub: Hub, version: documents.Version) -> list[str]:
+    """Every file a version is read from: its original, its text and each later part of a long text."""
+    named = [file for file in (version.extract, version.original) if file]
+    try:
+        parts = documents.extract_files(hub.settings, version.extract)
+    except (OSError, ValueError):
+        return named  # The core answers a missing or unsafe extract itself.
+    return [*named, *(part.relative_to(hub.settings.root).as_posix() for part in parts)]
 
 
 def _version_body(hub: Hub, reply: reader.ReadResult, wanted: str, view: str, offset: int) -> tuple[str, str]:

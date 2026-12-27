@@ -413,6 +413,46 @@ def test_latest_owner_turn_withholds_the_newer_desktop_message(
     assert DESKTOP_DAY in {row[2] for row in _versions(hub)}
 
 
+def test_a_desktop_turn_marked_after_filing_leaves_the_day(
+    hub: Settings, settings_path: Path, export_path: Path, desktop_exports: Path
+) -> None:
+    private, kept, later = "example private wording", "Assistant reply that stays.", "A later owner message."
+    turns = [_message("private", "user", private), _message("reply", "assistant", kept, "2026-10-30T00:20:00")]
+    late = _message("late", "user", later, "2026-10-30T00:40:00")
+    fields = {"source": "gui", "user_id": f"uid:{DESKTOP_UID}", "title": f"Conversation about {private}"}
+    _export(export_path)
+    _export(desktop_exports, _session("desktop-owner", *turns, **fields))
+    assert _run(settings_path) == 0
+    file = hub.root / DESKTOP_DAY
+    assert private in file.read_text()
+
+    assert _withhold(settings_path, "--turn", "private") == 0
+    _export(desktop_exports, _session("desktop-owner", *turns, late, **fields))
+    assert _run(settings_path) == 0
+    day = file.read_text()
+    assert private not in day and WITHHELD_BY_REQUEST in day and kept in day and later in day
+    assert [row[3] for row in _versions(hub)][1:] == [queue.file_version(file)]
+    settled = git(hub.root, "rev-parse", "HEAD")
+    assert _run(settings_path) == 0
+    assert git(hub.root, "rev-parse", "HEAD") == settled and len(_versions(hub)) == 2
+
+
+@pytest.mark.parametrize("was_queued", [True, False])
+def test_a_marked_desktop_day_outside_the_window_is_offered_only_when_the_queue_had_it(
+    hub: Settings, settings_path: Path, export_path: Path, desktop_exports: Path, was_queued: bool
+) -> None:
+    private = "example private wording"
+    fields = {"source": "gui", "user_id": f"uid:{DESKTOP_UID}"}
+    _export(export_path)
+    _export(desktop_exports, _session("desktop-owner", _message("private", "user", private), **fields))
+    assert _run(settings_path, *(() if was_queued else ("--offer", "none"))) == 0
+    assert _withhold(settings_path, "--turn", "private") == 0
+    assert sessions_job.main(["--settings", str(settings_path), "--since", "2026-11-05", "--until", "2026-11-05"]) == 0
+    file = hub.root / DESKTOP_DAY
+    assert private not in file.read_text()
+    assert (queue.file_version(file) in {row[3] for row in _versions(hub)}) is was_queued
+
+
 @pytest.mark.usefixtures("desktop_exports")
 def test_a_failed_desktop_export_still_allows_withholding_the_latest_telegram_turn(
     hub: Settings,
@@ -506,6 +546,28 @@ def test_failed_commit_restores_the_day_and_retries(
     assert _run(settings_path) == 0 and capsys.readouterr() == ("", "")
     assert "Added reply" in path.read_text()
     assert len(_versions(hub)) == int(already_filed) + 1
+
+
+def test_a_desktop_day_is_not_offered_while_its_withholding_cannot_be_committed(
+    hub: Settings, settings_path: Path, export_path: Path, desktop_exports: Path
+) -> None:
+    private = "example private wording"
+    desktop = {"source": "gui", "user_id": f"uid:{DESKTOP_UID}"}
+    _export(export_path)
+    turns = [_message("private", "user", private), _message("next", "user", "A second day.", "2026-10-30T15:00:00")]
+    _export(desktop_exports, _session("desktop-owner", *turns, **desktop))
+    assert _run(settings_path, "--offer", "none") == 0
+    assert _withhold(settings_path, "--turn", "private") == 0
+    hook = hub.root / ".git/hooks/pre-commit"
+    _executable(hook, "#!/bin/sh\nexit 1\n")
+    assert _run(settings_path) == 1
+    file = hub.root / DESKTOP_DAY
+    assert private in file.read_text()
+    assert [row[2] for row in _versions(hub)] == [DESKTOP_DAY.replace("/29/", "/30/")]
+    assert private not in _versions(hub)[0][5]
+    hook.unlink()
+    assert _run(settings_path) == 0
+    assert private not in file.read_text() and queue.file_version(file) in {row[3] for row in _versions(hub)}
 
 
 def test_capture_leaves_an_unstaged_session_day_out_of_the_commit(

@@ -589,6 +589,31 @@ def test_a_document_header_by_another_spelling_keeps_its_mark_and_a_stray_file_s
     assert reader.header(view, f"./{folder}/notes.md").text == ""
 
 
+def test_a_document_page_by_another_spelling_reads_as_the_document(view: reader.Hub) -> None:
+    page, old, _ = document(view.settings, sensitive=True)
+    folder, name = page.split("/", 1)
+    refresh(view)
+    listed = reader.read_page(view, page, 1, 0)
+    assert reader.SENSITIVE_DOCUMENT in listed.text
+    for spelling in (f"./{page}", f"{folder}//{name}", f"{folder.upper()}/{name}", page.lower()):
+        if not (view.settings.root / spelling).is_file():
+            continue  # a case-sensitive file system has no such file
+        assert reader.read_page(view, spelling, 1, 0) == listed
+        assert "Text of version 1." in reader.read_page(view, spelling, 1, 0, version=old[:16]).text
+
+
+def test_a_version_with_a_refused_later_part_is_not_opened(view: reader.Hub) -> None:
+    page, _, new = document(view.settings)
+    extract = f"sources/files/{new[:8]}"
+    write(view.settings, f"{extract}.part-2.md", "Second part.\n")
+    refresh(view)
+    assert "Second part." in reader.read_page(view, page, 1, 0).text
+    refusing = replace(view, refused=(*view.refused, f"{new[:8]}.part-2"))
+    text = reader.read_page(refusing, page, 1, 0).text
+    assert "Second part." not in text and "Text of version 9." not in text
+    assert "is in a folder this reader does not open" in text
+
+
 def run_cli(settings_path: Path, *args: str) -> tuple[int, dict[str, str]]:
     printed: list[str] = []
     code = reader_cli.main(["--settings", str(settings_path), *args], out=printed.append)

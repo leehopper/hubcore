@@ -24,13 +24,16 @@ from hubhost.session_capture import (
     claude_sessions,
     hermes_sessions,
     plan_recaptures,
+    plan_withholds,
     plan_writes,
     session_rows,
+    source_id_of,
     withhold_desktop_turns,
 )
 from hubhost.session_capture_export import BACKFILL_TIMEOUT, EXPORT_TIMEOUT, ExportProfile
 from hubhost.session_days import TREE
 from hubhost.session_withholds import read_marks
+from hubhost.sessions_job import _queued_versions
 from hubhost.slack_job import load_channels
 from hubhost.slack_settings import read_slack_settings
 from hubhost.vault_commit import GITLEAKS_CONFIG, commit_files, held, secret_findings
@@ -48,8 +51,8 @@ def apply_writes(settings: Settings, writes: Iterable[Write], bin_dir: str | Non
         snippets = [write.base, *(turn for turn, _ in write.turns)]
         positions = list(range(len(snippets)))
         if write.previous is not None:
-            _, old = _turn_blocks(write.previous)
-            positions = [position for position, (_, block) in enumerate(old, 1) if snippets[position] != block]
+            filed = {block for _, block in _turn_blocks(write.previous)[1]}
+            positions = [position for position in positions[1:] if snippets[position] not in filed]
         try:
             flagged = {
                 positions[index] for index in secret_findings([snippets[i] for i in positions], config, bin_dir=bin_dir)
@@ -65,7 +68,7 @@ def apply_writes(settings: Settings, writes: Iterable[Write], bin_dir: str | Non
         problems.extend(
             f"{write.path}: turn {first + at - 1} was withheld by the secret scan" for at in sorted(flagged)
         )
-        suffix = " recapture" if write.previous is not None else ""
+        suffix = " recapture" if write.recapture else ""
         try:
             existing = path.read_text(encoding="utf-8") if path.exists() else None
             expected = write.previous if write.previous is not None else write.base
@@ -92,6 +95,12 @@ def _clean_days(settings: Settings) -> tuple[set[str], set[str]]:
     dirty = dirty_paths(settings.root, TREE)
     tracked = set(git(settings, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", TREE).split("\0")) - {""}
     return tracked - dirty, dirty
+
+
+def _known(settings: Settings, days: Iterable[str]) -> list[str]:
+    """The days the queue already had, so a day filed without an offer stays unoffered."""
+    known = {source_id for source_id, _ in _queued_versions(settings)}
+    return [day for day in days if source_id_of(day) in known]
 
 
 def _recapture_rows(settings: Settings, rows: list[dict], only_recaptures: bool) -> list[dict]:
@@ -196,9 +205,16 @@ def _capture(
         if not dry_run and repository_branch(settings) != settings.branch:
             return [*problems, "hub.branch: repository is not ready for session capture"], [], []
         tracked, dirty = (set(), set()) if dry_run else _clean_days(settings)
+        rewritten: list[str] = []
+        still_marked: set[str] = set()
         if any("desktop" in display.inputs for _, display, _ in chats):
             marks = read_marks(settings.state, source="desktop")
             hermes = withhold_desktop_turns(hermes, marks, recapture=recapture)
+            if not dry_run:
+                rewrites = plan_withholds(vault, marks)
+                problems.extend(apply_writes(settings, rewrites, bin_dir, tracked))
+                rewritten = [write.path for write in rewrites]
+                still_marked = {write.path for write in plan_withholds(vault, marks)}
         plan = plan_recaptures if recapture else plan_writes
         for sessions, first in ((hermes, since), (coding, coding_since)):
             try:
@@ -221,10 +237,13 @@ def _capture(
             if "hermes" in kinds and config.display and "slack" in config.display.inputs:
                 slack = read_slack_settings(settings)
                 channels = load_channels(slack.channels_cache, slack.party_prefix)
-            clean_days = None if dry_run else _clean_days(settings)[0]
+            # A day whose withholding failed still holds the words: neither offered nor shown as an earlier day.
+            clean_days = None if dry_run else _clean_days(settings)[0] - still_marked
             files = (
                 path
-                for path in candidates(vault, until, since, coding_since)
+                for path in dict.fromkeys(
+                    [*candidates(vault, until, since, coding_since), *_known(settings, rewritten)]
+                )
                 if clean_days is None or path in clean_days
             )
             rows = session_rows(
@@ -237,7 +256,7 @@ def _capture(
             )
             if not dry_run:
                 rows = _recapture_rows(settings, rows, only_recaptures=recapture)
-        except (OSError, ValueError):
+        except (OSError, ValueError, sqlite3.Error):
             problems.append("session days could not be prepared for queuing")
         if dry_run:
             head = ", ".join(write.path for write in writes[:DRY_PATHS])

@@ -496,6 +496,12 @@ def load_detect_cache(config: SlackSettings) -> dict:
         return {}
 
 
+def known_dms(config: SlackSettings, named: Iterable[str]) -> dict:
+    """Who is in each direct message, from detection and, for the named ones it missed, the channel directory."""
+    found = load_detect_cache(config).get("dm_meta", {})
+    return _with_forced_dm_metadata(config, list(named), found if isinstance(found, dict) else {})
+
+
 def _with_forced_dm_metadata(config: SlackSettings, force: list[str], dm_meta: dict) -> dict:
     """Use the channel directory for explicitly named direct DMs missing from detection."""
     missing = {cid for cid in force if DM_ID.fullmatch(cid) and cid not in dm_meta}
@@ -2108,8 +2114,7 @@ def capture_sources(
 ) -> list[tuple]:
     """Resolve watched sources from cached detection and current owner rules."""
     cache = load_detect_cache(config)
-    dm_meta = cache.get("dm_meta", {})
-    dm_meta = _with_forced_dm_metadata(config, allow["dm"], dm_meta if isinstance(dm_meta, dict) else {})
+    dm_meta = known_dms(config, allow["dm"])
     channels = [
         c for c in resolve_channels(cache.get("detected", []), allow["pin"], allow["block"]) if c not in dm_meta
     ]

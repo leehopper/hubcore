@@ -31,11 +31,21 @@ from hubhost.session_capture_roles import (
     owner_direct_session,
     read_claude_history,
 )
-from hubhost.session_days import SESSION_ID, TREE, WITHHELD, WITHHELD_BY_REQUEST, render_turn, skill_request, turn_id
+from hubhost.session_days import (
+    SESSION_ID,
+    TREE,
+    WITHHELD,
+    WITHHELD_BY_REQUEST,
+    render_turn,
+    skill_request,
+    turn_id,
+    withhold_filed_turns,
+)
 from hubhost.session_withholds import WithheldTurn
 from hubhost.slack_job import HEADER, Channel, channel_keys
 
 TURN_ID = re.compile(r"(?m)^### \d\d:\d\d [^\n]+ \[id ([0-9a-f]{12})\]$")
+TITLE = re.compile(r"(?m)^title: .*\n")
 
 OWNER, AGENT, PASTED, QUOTED, PERSON = "owner", "agent", "pasted", "quoted", "person"
 # A phone-session row the gateway did not mark as one of the phone's own requests.
@@ -158,8 +168,9 @@ class Write:
     base: str
     # Each new turn's text, and the text that stands in for it if the secret scan refuses it.
     turns: tuple[tuple[str, str], ...] = ()
-    # A recapture replaces only the exact day it planned from.
+    # A write that changes filed turns replaces only the exact day it planned from.
     previous: str | None = None
+    recapture: bool = False
 
     @property
     def text(self) -> str:
@@ -680,16 +691,21 @@ def capture_header(text: str, relative: str) -> dict:
     return {}
 
 
-def _filed_turn_ids(vault: Path, session: Session) -> set[str]:
-    """Read the IDs already filed for this session, including days outside the capture window."""
-    written: set[str] = set()
-    for file in (vault / TREE).glob(f"*/*/*/{session.kind}-{session.session_id}.md"):
+def filed_days(vault: Path, kind: str, session_id: str) -> dict[str, str]:
+    """The text of each day filed for this session, including days outside the capture window."""
+    days: dict[str, str] = {}
+    for file in sorted((vault / TREE).glob(f"*/*/*/{kind}-{session_id}.md")):
         if file.resolve() == file and file.is_file():
             relative = file.relative_to(vault).as_posix()
-            old = file.read_text(encoding="utf-8")
-            if capture_header(old, relative):
-                written.update(TURN_ID.findall(old))
-    return written
+            text = file.read_text(encoding="utf-8")
+            if capture_header(text, relative):
+                days[relative] = text
+    return days
+
+
+def _filed_turn_ids(vault: Path, session: Session) -> set[str]:
+    days = filed_days(vault, session.kind, session.session_id)
+    return {uid for text in days.values() for uid in TURN_ID.findall(text)}
 
 
 def plan_writes(
@@ -748,6 +764,24 @@ def _turn_blocks(text: str) -> tuple[str, list[tuple[str, str]]]:
     ends = [heading.start() for heading in headings[1:]] + [len(text)]
     blocks = [(heading[1], text[heading.start() : end]) for heading, end in zip(headings, ends, strict=True)]
     return text[: headings[0].start()], blocks
+
+
+def plan_withholds(vault: Path, marks: Iterable[WithheldTurn]) -> list[Write]:
+    """Take marked turns out of days already filed, with the title, which may repeat their words."""
+    marked: dict[str, set[str]] = defaultdict(set)
+    for mark in marks:
+        marked[mark.session_id].add(mark.uid)
+    writes: list[Write] = []
+    for session_id, uids in sorted(marked.items()):
+        for relative, old in filed_days(vault, "hermes", session_id).items():
+            head, body = split_header(old)
+            head = TITLE.sub("", head, count=1)
+            before, blocks = _turn_blocks(withhold_filed_turns(body, uids)[0])
+            turns = tuple((block, block) for _, block in blocks)
+            write = Write(relative, source_id_of(relative), head + before, turns, previous=old)
+            if write.text != old:
+                writes.append(write)
+    return writes
 
 
 def withhold_desktop_turns(
@@ -815,7 +849,7 @@ def plan_recaptures(
                 turns.append((block, block))
                 continue
             turns.append(current.render())
-        write = Write(relative, source_id_of(relative), base, tuple(turns), previous=old)
+        write = Write(relative, source_id_of(relative), base, tuple(turns), previous=old, recapture=True)
         if write.text != old:
             writes.append(write)
     return writes
