@@ -320,7 +320,7 @@ def test_reopen_carries_context_to_the_reread_prompt(hub: Settings, settings_pat
     expected = original_context
     if add_context:
         args += ("--context", line)
-        expected += f"\n{line}"
+        expected += f"\n{queue.REOPEN_NOTE}{line}"
     assert call(settings_path, *args) == 0
     pending = state(hub, source)
     assert pending.state == "due" and pending.context == expected
@@ -404,7 +404,7 @@ def test_reopen_appends_context_only_to_the_resolved_target(hub: Settings) -> No
 
     assert queue.reopen(hub, original.source_id, original.version, reasons)
     assert queue.reopen(hub, original.source_id, original.version, reasons, context=line)
-    assert state(hub, recapture).context == recapture.context + line
+    assert state(hub, recapture).context == recapture.context + queue.REOPEN_NOTE + line
     assert state(hub, original) == before
 
 

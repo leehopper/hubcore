@@ -20,7 +20,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from hubcore import queue
-from hubcore.publish import git, repository_branch
+from hubcore.publish import drop_withheld, git, repository_branch
 from hubcore.settings import HermesSessions, Sessions, Settings, SettingsError, calendar_day, load
 from hubhost import offers
 from hubhost.capture_settings import adapter_path, adapter_table
@@ -36,6 +36,7 @@ from hubhost.session_days import (
     TREE,
     TURN_ID,
     UNVERIFIED_ROUTING,
+    WITHHELD_BY_REQUEST,
     Day,
     resolved_routing_markers,
     session_days,
@@ -434,6 +435,23 @@ def run(
     return problems
 
 
+def _drop_withheld(settings: Settings) -> list[str]:
+    """Take out the records that quote a withheld turn, on every run so a failed removal is tried again."""
+    paths = {}
+    try:
+        for session in {mark.session_id for mark in read_marks(settings.state)}:
+            for file in (settings.root / TREE).glob(f"*/*/*/hermes-{session}.md"):
+                relative = file.relative_to(settings.root).as_posix()
+                match = DAY_PATH.fullmatch(relative)
+                if match and file.resolve() == file and WITHHELD_BY_REQUEST in file.read_text(encoding="utf-8"):
+                    day = Day(session, date(*(int(part) for part in match.groups()[:3])), "", [])
+                    paths[day.source_id] = relative
+        drop_withheld(settings, paths)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return ["records that quote a withheld turn could not be removed"]
+    return []
+
+
 def _withhold_line(result: WithholdResult) -> str:
     if result.turn is not None:
         turn = result.turn
@@ -527,6 +545,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             problems.extend(capture_problems)
             for detail in details:
                 print(detail)
+        if not args.dry_run:
+            problems.extend(_drop_withheld(settings))
     except SettingsError as error:
         problems = [str(error)]
     except (OSError, ValueError, OverflowError, subprocess.CalledProcessError):

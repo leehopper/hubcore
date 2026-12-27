@@ -16,6 +16,7 @@ from hubhost import attachments, extractor
 from hubhost.artifact_state import capture_failures
 from hubhost.hub_thread import read_header
 from hubhost.offers import bind_documents, offer_files
+from hubhost.session_withholds import WithheldTurn, add_mark
 from hubhost.vault_commit import BUSY, REFUSED, Committed
 
 CHANNEL = "C123456"
@@ -256,6 +257,16 @@ def test_capture_reads_owner_turn_and_card_and_retries_extraction(
         path.unlink()
     assert attachments.capture_attachments(hub, config, channels, dry_run=False) == recovered
     assert git(hub.root, "rev-parse", "HEAD") == head
+
+
+def test_a_file_shared_in_a_withheld_turn_is_not_captured(
+    feeds: tuple[Settings, attachments.AttachmentSettings],
+) -> None:
+    hub, config = feeds
+    _, _, at = stage_feeds(config)
+    add_mark(hub.state, WithheldTurn("design-conversation", at.date(), "m1", "desktop"))
+    captured = attachments.capture_attachments(hub, config, {}, dry_run=False)
+    assert [row["place"].split("/")[2] for row in captured.rows] == ["kanban"]
 
 
 @pytest.mark.parametrize(("reason", "repeat_lines"), [(REFUSED, 0), (BUSY, 1)])

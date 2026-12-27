@@ -720,7 +720,9 @@ def _prompts(
                 kind for active, kind in ((corrected_here, "corrected"), (bool(checker_note), "doubted")) if active
             )
             task = [f"replacements for {kinds} records"] if kinds else []
-            if not source.recapture and not corrected:
+            # History keeps only lasting facts, so its reread corrects what is filed and adds nothing.
+            adds = not source.recapture and not corrected and source.history_day is None
+            if adds:
                 task.append("new facts that no kept record already states")
             note = (
                 "\n\nReread the source text you were given. "
@@ -730,7 +732,7 @@ def _prompts(
                 note += "This is a recapture of existing talk. "
             if task:
                 note += "Return only " + " and ".join(task) + ". "
-            if not source.recapture and not corrected:
+            if adds:
                 note += "Use a distinct supporting quote for a new fact. "
             note += checker_note + "Return an empty list when there are no replacements or additions.\n"
             if len(pieces) > 1:

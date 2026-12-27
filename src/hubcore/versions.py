@@ -38,6 +38,7 @@ WITHHOLDING_PLACEHOLDERS = (
 )
 # Above this many lines the comparison takes its faster, coarser path, which can only mark more as new.
 EXACT_LINES = 5000
+_TURN = re.compile(r"(?m)^### \d\d:\d\d (?P<speaker>[^\n]*)\[id (?P<id>[0-9a-f]{12})\]$")
 _HEADER = re.compile(r"\A---\r?\n.*?^---(?:\r?\n|\Z)", re.S | re.M)
 # A line that only separates or frames text carries nothing to record.
 _FRAME = re.compile(r"[\s\-_=*#>|]*")
@@ -95,8 +96,41 @@ def working_bytes(path: Path) -> bytes | None:
         return None
 
 
+def _turns(text: str) -> list[tuple[str, bool, str]]:
+    """Each turn's id, whether it is withheld, and its block. The text above the first turn has no id."""
+    heads = list(_TURN.finditer(text))
+    starts = [head.start() for head in heads] + [len(text)]
+    turns = [("", False, text[: starts[0]])]
+    for head, end in zip(heads, starts[1:], strict=True):
+        block = text[head.start() : end]
+        turns.append((head["id"], head["speaker"].startswith("withheld:") and WITHHELD_TURN_MARKER in block, block))
+    return turns
+
+
+def without_withheld(text: str, current: str) -> str:
+    """An older version of a conversation, less the turns that its current file withholds."""
+    now = _turns(current)
+    markers = {identifier: block for identifier, withheld, block in now if withheld}
+    if not markers:
+        return text
+    present = {identifier for identifier, _, _ in now}
+    kept = []
+    hidden = False
+    for identifier, _, block in _turns(text):
+        # A long turn's further parts leave the file with it, so they are in the older version alone.
+        hidden = identifier in markers or (hidden and identifier not in present)
+        if identifier in markers:
+            kept.append(markers[identifier])
+        elif not hidden:
+            kept.append(block)
+    return "".join(kept)
+
+
 def cited_text(settings: Settings, source: queue.Source, *, working: bytes | None = None) -> str | None:
-    """The exact cited version, using the working file or supplied snapshot when its hash matches."""
+    """The exact cited version, using the working file or supplied snapshot when its hash matches.
+
+    A turn withheld since then is left out.
+    """
     try:
         path = queue.source_path(settings, source.path)
     except ValueError:
@@ -104,7 +138,10 @@ def cited_text(settings: Settings, source: queue.Source, *, working: bytes | Non
     content = working if working is not None else working_bytes(path)
     if content is not None and queue.content_version(content) == source.version:
         return content.decode("utf-8", errors="replace")
-    return text_at(settings, source.path, source.version, history=None)
+    text = text_at(settings, source.path, source.version, history=None)
+    if text is not None and content is not None:
+        return without_withheld(text, content.decode("utf-8", errors="replace"))
+    return text
 
 
 def text_at(settings: Settings, path: str, version: str, *, history: int | None = HISTORY) -> str | None:

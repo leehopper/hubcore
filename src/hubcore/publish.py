@@ -598,6 +598,41 @@ def write_commit(
         raise
 
 
+def drop_withheld(settings: Settings, paths: Mapping[str, str]) -> int:
+    """Remove the records that quote a turn their source's file now withholds, and return how many went.
+
+    `paths` gives each source's file, by source id.
+    """
+    if not paths:
+        return 0
+    with (settings.state / "publish.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if repository_branch(settings) != settings.branch:
+            raise ValueError("hub.branch: repository is not ready")
+        texts = {
+            source_id: queue.source_path(settings, path).read_text(encoding="utf-8")
+            for source_id, path in paths.items()
+        }
+        cited: dict[tuple[str, str], str] = {}
+        gone: dict[Path, set[str]] = {}
+        for path, line, citation in cited_lines(settings):
+            source_id, version = citation
+            quote = normalize_quote(line_quote(line) or "")
+            if source_id not in texts or quote in normalize_quote(texts[source_id]):
+                continue
+            if citation not in cited:
+                cited[citation] = versions.text_at(settings, paths[source_id], version, history=None) or ""
+            text = cited[citation]
+            kept = versions.without_withheld(text, texts[source_id])
+            if quote in normalize_quote(text) and quote not in normalize_quote(kept):
+                gone.setdefault(path, set()).add(line)
+        after = _changes(settings, [], {path: path.read_bytes() for path in gone}, gone)
+        count = sum(map(len, gone.values()))
+        if after:
+            write_commit(settings, after, f"withhold: remove {count} records that quote withheld words")
+        return count
+
+
 def _same_evidence(quote: str, existing: str) -> bool:
     return bool(quote and existing and (quote in existing or existing in quote))
 
@@ -612,6 +647,7 @@ def _reread_reply(
     replaces: Mapping[int, str],
     *,
     recapture: bool,
+    adds: bool,
     barred: set[str],
 ) -> tuple[list[tuple[int, Record]], set[str], dict[str, list[str]]]:
     kept = [entry.record for entry in filed if not entry.doubted and entry.record is not None]
@@ -645,6 +681,8 @@ def _reread_reply(
             identifier = record_id(record)
             matches = [key for key, old_quote in targets.items() if _same_evidence(quote, old_quote)]
             target = identifier if identifier in targets else matches[0] if len(matches) == 1 else None
+        if not target and not adds:
+            continue
         if target:
             resolved.add(target)
         selected.append((position, record))
@@ -795,6 +833,7 @@ def publish(
             if (
                 history is None
                 and queued.history_day is not None
+                and not queued.names_records
                 and not any(source_barred.intersection(doubt_ids(doubt)) for doubt in queued.doubts)
             ):
                 return PublishResult("history_required")
@@ -891,6 +930,7 @@ def publish(
                     filed,
                     replaces or {},
                     recapture=current.recapture,
+                    adds=current.history_day is None,
                     barred=source_barred,
                 )
                 for entry in filed:

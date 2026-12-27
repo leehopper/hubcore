@@ -25,6 +25,7 @@ from hubhost.capture_settings import adapter_path, adapter_table, read_capture_b
 from hubhost.extract_parts import extract_parts
 from hubhost.hub_thread import one_line, read_header
 from hubhost.process import clean
+from hubhost.session_withholds import read_marks
 from hubhost.vault_commit import FAILED, REFUSED, commit_files
 
 RAW = "raw/attachments"
@@ -212,7 +213,7 @@ def _content_text(content: object) -> str:
     return ""
 
 
-def _desktop(config: AttachmentSettings) -> Iterator[Attachment]:
+def _desktop(config: AttachmentSettings, withheld: set[tuple[str, str]]) -> Iterator[Attachment]:
     folders = ("attachments", "desktop-attachments", "composer-pastes")
     stores = {home / name for home in (config.runtime_home, config.desktop_home) for name in folders}
     files = {
@@ -234,8 +235,12 @@ def _desktop(config: AttachmentSettings) -> Iterator[Attachment]:
         ):
             continue
         session_id, title = session["id"], session.get("title") or ""
+        if any(session_id == marked for marked, _ in withheld):
+            title = ""  # The title may repeat a withheld turn's words.
         for message in session["messages"]:
             if message["role"] != "user" or message.get("display_kind") or message.get("platform_message_id") is None:
+                continue
+            if (session_id, message["uid"]) in withheld:
                 continue
             words = _content_text(message.get("content")).partition(ATTACHED)[0]
             context = f"Desktop conversation {session_id} ({title}). {REFERENCE.sub('', words)}"
@@ -412,7 +417,8 @@ def capture_attachments(
         raise ValueError("hub.branch: repository is not ready")
     scopes = tuple(scope for scope in settings.scopes if scope != "shared")
     lines: list[str] = []
-    uploads = chain(_desktop(config), _cards(config, scopes, channels, lines))
+    withheld = {(mark.session_id, mark.uid) for mark in read_marks(settings.state, source="desktop")}
+    uploads = chain(_desktop(config, withheld), _cards(config, scopes, channels, lines))
     try:
         collected = _collect(vault, lock, config, uploads, dry_run=dry_run)
     except (AttributeError, KeyError, OSError, OverflowError, TypeError, ValueError) as error:

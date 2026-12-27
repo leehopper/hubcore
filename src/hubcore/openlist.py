@@ -36,6 +36,7 @@ CHECK_CONTEXT_LINES = 12
 LOOK_CHUNK_SIZE = 25
 LOOK_LOCK_WAIT_SECONDS = 30 * 60
 CLOSED_DAYS = 30
+CHECK_CALL_FAILURES = {"check_reader_failed", "check_timeout"}
 LOOK_DAYS = 14
 FIRST_LOOK_LIMIT = 12
 CLOSE_REASONS = ("done", "cancelled", "not_owners", "replaced")
@@ -575,7 +576,7 @@ def oldest_waiting_cause(settings: Settings, db: sqlite3.Connection, now: dateti
             reasons.append((at, reason))
     if reasons:
         reasons.sort(key=lambda row: row[0])
-        failures = [(at, reason) for at, reason in reasons if reason not in {"check_reader_failed", "check_timeout"}]
+        failures = [(at, reason) for at, reason in reasons if reason not in CHECK_CALL_FAILURES]
         if failures:
             return Waiting(since, "failing", failures[0][0].astimezone(settings.timezone), failures[-1][1])
         return Waiting(since, "calls_failing", reasons[0][0].astimezone(settings.timezone))
@@ -1292,6 +1293,31 @@ def _call(
         )
     )
     return (None if failure else reply.value), failure
+
+
+def _held_by_checks(
+    settings: Settings, lane: str, pending: Iterable[Pending]
+) -> tuple[frozenset[Conversation], tuple[Usage, ...]]:
+    """Due conversations to leave unread: a failed check call discarded their last read, and the route is still down.
+
+    Reading them again would only repeat that read. One short call tells whether the route answers.
+    """
+    since = {candidate.conversation: datetime.fromisoformat(candidate.since) for candidate in pending}
+    failed = set()
+    for at, row in _timed_rows(_ledger_path(settings, lane).with_suffix(".journal.jsonl")):
+        conversation = row.get("conversation")
+        if row.get("reason") in CHECK_CALL_FAILURES and isinstance(conversation, list):
+            key = tuple(conversation)
+            if key in since and at >= since[key]:
+                failed.add(key)
+    route = _options(settings).check
+    if not failed or route is None:
+        return frozenset(), ()
+    usage: list[Usage] = []
+    prompt = librarian.Prompt('Reply with this JSON object and nothing else: {"ok": true}')
+    _, failure = _call(settings, route, prompt, usage, "check/route", queue.utc_iso(datetime.now(UTC)), "check")
+    # A reply of any shape shows that the route is up.
+    return frozenset(failed if "check_" + failure in CHECK_CALL_FAILURES else ()), tuple(usage)
 
 
 def _check_rewrites(
@@ -2880,7 +2906,7 @@ def run(
             current = original.copy()
             if not original.written_at and not tidy:
                 current.items.update(_legacy_marks(settings, read_at))
-            pending = [] if tidy or look else _pending(settings, db, read_at, current)[:limit]
+            pending = [] if tidy or look else _pending(settings, db, read_at, current)
         added_this_pass: set[str] = set()
 
         def update(change: Callable[[Ledger, datetime], Change], description: str) -> Change:
@@ -2962,7 +2988,8 @@ def run(
         failures = set()
         all_messages = {}
         candidates = {}
-        for candidate in pending:
+        held, probe = _held_by_checks(settings, lane, pending)
+        for candidate in [candidate for candidate in pending if candidate.conversation not in held][:limit]:
             conversation = candidate.conversation
             cursor = current.cursors.get(conversation, Cursor())
             found = _messages(settings, candidate, cursor, today)
@@ -2971,7 +2998,13 @@ def run(
             else:
                 all_messages[conversation] = found
                 candidates[conversation] = candidate
-        stats = Stats(failures=tuple((name, "source_unavailable") for _, name in sorted(failures)))
+        stats = Stats(
+            failures=(
+                *((name, "source_unavailable") for _, name in sorted(failures)),
+                *((name, "check_reader_failed") for _, name in sorted(held)),
+            ),
+            usage=probe,
+        )
         unread = {key: messages[1] for key, messages in all_messages.items()}
         days = _day_batches(all_messages)
         days.setdefault(today, [])

@@ -7,20 +7,24 @@ import re
 import subprocess
 import sys
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from test_capture_vault import git
+from test_hub import commit_path
 from test_sessions_plugin import AT, EXPORT_ARGS, _busy_text, _row
 from test_sessions_plugin import plugin as plugin
 
-from hubcore import queue
+from hubcore import queue, versions
+from hubcore.layout import subjects
+from hubcore.publish import PublishResult, drop_withheld, publish
+from hubcore.records import Record, cited_lines, record_id
 from hubcore.settings import Settings
 from hubhost import session_capture_export, sessions_job
 from hubhost.hub_thread import read_header
 from hubhost.process import CommandResult
-from hubhost.session_days import TURN_ID, WITHHELD_BY_REQUEST, turn_id
+from hubhost.session_days import TURN_ID, WITHHELD_BY_REQUEST, render_turn, turn_id
 
 WINDOW = ("--since", "2026-10-29", "--until", "2026-10-30")
 FIRST_DAY = "raw/session-days/2026/10/29/hermes-chat-owner.md"
@@ -435,6 +439,87 @@ def test_a_desktop_turn_marked_after_filing_leaves_the_day(
     settled = git(hub.root, "rev-parse", "HEAD")
     assert _run(settings_path) == 0
     assert git(hub.root, "rev-parse", "HEAD") == settled and len(_versions(hub)) == 2
+
+
+def test_a_withheld_turn_takes_its_records_and_its_words_out_of_waiting_reads(
+    hub: Settings, settings_path: Path, export_path: Path, desktop_exports: Path
+) -> None:
+    private, kept = "We will sell the northern greenhouse", "We will plant the ferns in the spring"
+    first = [_message("private", "user", private), _message("kept", "assistant", kept, "2026-10-30T00:20:00")]
+    second = _message("next", "user", "Go ahead with that.", "2026-10-31T00:20:00")
+    fields = {"source": "gui", "user_id": f"uid:{DESKTOP_UID}"}
+    _export(export_path)
+    _export(desktop_exports, _session("desktop-owner", *first, second, **fields))
+    window = ("--since", "2026-10-28", "--until", "2026-10-31")
+    assert sessions_job.main(["--settings", str(settings_path), *window]) == 0
+    subject = next(
+        subject.uid for subject in subjects(hub).values() if subject.type == "root" and subject.scope == "shared"
+    )
+    with closing(queue.open_db(hub)) as db:
+        day, following = sorted(queue.due(db, -1), key=lambda source: source.path)
+        records = [
+            Record(
+                subject, date(2026, 10, 29), "decision", f"{words}.", words, day.source_id, day.version, topic="Plants"
+            )
+            for words in (private, kept)
+        ]
+        assert publish(hub, db, day, records) == PublishResult("landed", committed=True)
+        assert private in following.context
+    assert queue.reopen(hub, following.source_id, following.version, ["bad_reply"], context="Read it as a yes.")
+    assert queue.reopen(hub, day.source_id, day.version, [record_id(records[1])])
+
+    assert _withhold(settings_path, "--turn", "private") == 0
+    assert sessions_job.main(["--settings", str(settings_path), *window]) == 0
+    assert [line.split(" ")[1] for _, line, _ in cited_lines(hub)] == [record_id(records[1])]
+    with closing(queue.open_db(hub)) as db:
+        waiting = queue.due(db, -1)
+        assert day.version in {source.version for source in waiting} and len(waiting) == 3
+        for source in waiting:
+            text = versions.cited_text(hub, source)
+            assert text is not None and private not in text and private not in source.context
+            assert ("Read it as a yes." in source.context) is (source.version == following.version)
+    settled = git(hub.root, "rev-parse", "HEAD")
+    assert sessions_job.main(["--settings", str(settings_path), *window]) == 0
+    assert git(hub.root, "rev-parse", "HEAD") == settled
+
+
+def test_withholding_a_turn_leaves_every_other_turn_as_it_was_filed(hub: Settings) -> None:
+    turns = ["We will sell the northern greenhouse", "We will plant the ferns in the spring", "Order more pots"]
+    file = hub.root / DESKTOP_DAY
+    file.parent.mkdir(parents=True)
+
+    def write(*blocks: str) -> queue.Source:
+        file.write_text("---\ntitle: Plants\n---\n" + "".join(blocks))
+        commit_path(hub, file)
+        version = queue.file_version(file)
+        return queue.Source("session:plants", version, "session", DESKTOP_DAY, "shared", datetime.now(UTC))
+
+    first, other, later = (render_turn("09:00", "owner", text, turn_id(text)) for text in turns)
+    source = write(first, other)
+    subject = next(root.uid for root in subjects(hub).values() if root.type == "root" and root.scope == "shared")
+    with closing(queue.open_db(hub)) as db:
+        queue.enqueue(db, source)
+        records = [
+            Record(
+                subject,
+                date(2026, 10, 29),
+                "decision",
+                f"{text}.",
+                text,
+                source.source_id,
+                source.version,
+                topic="Plants",
+            )
+            for text in turns[:2]
+        ]
+        assert publish(hub, db, source, records).code == "landed"
+    marker = render_turn("09:00", "withheld", WITHHELD_BY_REQUEST, turn_id(turns[0]))
+    write(marker, other.replace("ferns", "palms"), later)
+
+    assert drop_withheld(hub, {source.source_id: DESKTOP_DAY}) == 1
+    assert [line.split(" ")[1] for _, line, _ in cited_lines(hub)] == [record_id(records[1])]
+    text = versions.cited_text(hub, source)
+    assert text is not None and turns[0] not in text and turns[1] in text and turns[2] not in text
 
 
 @pytest.mark.parametrize("was_queued", [True, False])

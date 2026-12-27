@@ -313,7 +313,7 @@ Both settings below are required in every model table you add.
 | `command` | Required | `["/path/to/read-list"]` | Read the request from stdin and print a reply. Calls use the librarian timeout. |
 | `model_family` | Required | `"elm"` | Model family used for independence checks. |
 
-Try `hub open --limit 5 --dry-run --stats`, then `hub open` and `hub read open.md`. The pass reads local days in order. It saves each conversation’s position, changes and evidence in one commit. The page shows overdue, week and new entries.
+Try `hub open --limit 5 --dry-run --stats`, then `hub open` and `hub read open.md`. The pass reads local days in order. It saves each conversation’s position, changes and evidence in one commit. When a check call fails, that conversation stays due. Later passes leave it unread until the checker answers, and read the others. The page shows overdue, week and new entries.
 
 Try `hub open show --view later --evidence` for upcoming entries and `--view urgent` for the three main groups. Filter by `--id`, `--kind`, `--person` or `--list`. Use `--closed --since 2026-06-01` for closures and `--json` for structured output.
 
@@ -405,7 +405,7 @@ Check `hub read PATH --version V` against the record before you edit.
 
 - `hub recheck --dry-run` lists versions that fail citation checks. Run `hub recheck` to reopen them.
 - `hub reread ID` reads the newest version of a source again under the brief you have now. Any record it gave can change, stay or go, and a source that was skipped gets another chance. Run `hub intake` after it. Dated history is read again with `hub history`, and a shared file with `hub bind`.
-- `hub reopen --source-id ID --version V --reason RECORD_ID` asks the writer to review one record. Repeat `--reason` to challenge several. Add `--context "Check the delivery day"` to guide the read.
+- `hub reopen --source-id ID --version V --reason RECORD_ID` asks the writer to review one record. Repeat `--reason` to challenge several. Add `--context "Check the delivery day"` to guide the read. On a dated history day only the named records are reread, and nothing new is added.
 - `hub correct --source-id ID --version V --reason "Corrects r-ID: The owner ordered peas on 1 June."` files the owner's words as evidence and withdraws the named record. Use the exact IDs and the owner's full sentence. If another librarian pass holds the lock, exit 3 means try again when it ends.
 - `hub check-retirement sources/notes` lists pages whose citations lack queue outcomes. Check those paths before removing a source folder.
 

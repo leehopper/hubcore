@@ -3921,6 +3921,36 @@ def test_only_owner_can_reopen_their_close_and_evidence_can_reopen_a_model_close
     assert event_rows(hub)[-1]["applied"] and ledger(hub)["items"][0]["state"] == "open"
 
 
+def test_a_check_outage_holds_only_the_conversation_it_already_stopped(
+    hub: Settings, settings_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure(settings_path)
+    capture(hub, "Jamie", "2026-01-10T10:00Z", "09:00 Owner: I will send the form")
+    reply(settings_path, item("2026-01-10"))
+    assert call(settings_path, "open", "--now", "2026-01-10T11:00Z") == 0
+    proof = dict(op="done", id=ledger(hub)["items"][0]["id"], quote="I sent the form")
+
+    day = "2026-01-11"
+    capture(hub, "Jamie", f"{day}T10:00Z", "09:00 Owner: I sent the form")
+    reply(settings_path, proof)
+    respond(settings_path, None, reader="check")
+    assert call(settings_path, "open", "--now", f"{day}T11:00Z") == 0
+    capture(hub, "Taylor", f"{day}T11:30Z", "09:05 Taylor: Order the paper")
+    reply(settings_path, item(day, "Order the paper", statement="Order the paper."))
+    capsys.readouterr()
+    assert call(settings_path, "open", "--now", f"{day}T12:00Z", "--limit", "1", "--stats") == 0
+    stats = json.loads(capsys.readouterr().out)
+    assert stats["failures"] == [["texts:Jamie", "check_reader_failed"]]
+    assert [(row["route"], row["failure"]) for row in stats["usage"]] == [("check", "reader_failed"), ("reader", "")]
+    assert "I sent the form" not in prompts(settings_path)[-1]
+    assert ledger(hub)["items"][-1]["statement"] == "Order the paper."
+
+    respond(settings_path, {"shown": True, "same": True}, reader="check")
+    reply(settings_path, proof)
+    assert call(settings_path, "open", "--now", f"{day}T13:00Z") == 0
+    assert ledger(hub)["items"][0]["state"] == "closed"
+
+
 @pytest.mark.parametrize("action", ["done", "same"])
 def test_checker_outage_retries_conversation_without_losing_the_packed_sibling(
     hub: Settings, settings_path: Path, capsys: pytest.CaptureFixture[str], action: str

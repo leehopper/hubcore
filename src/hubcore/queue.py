@@ -8,8 +8,10 @@ from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from itertools import islice
 from pathlib import Path
 
+from hubcore.records import RECORD_IDS
 from hubcore.settings import Settings
 
 STATES = ("due", "retrying", "landed", "skipped", "attention")
@@ -21,6 +23,8 @@ RECAPTURED = "an adapter recaptured this source"
 FILED_FOR_SEARCH = "filed_for_search"
 SETTLED_BY_CODE = "source prefix settled by code"
 AUTOMATED_NOTICE = "a bot or system notice"
+# Starts the header line that `reopen --context` adds, so a new offer of the source keeps it.
+REOPEN_NOTE = "note for this read: "
 NO_FILED_CHANGES = "the recapture changed no filed evidence"
 # A reread in progress still counts as read until it settles again.
 WAS_READ = (
@@ -58,6 +62,11 @@ class Source:
     @property
     def rereading(self) -> bool:
         return self.recapture or bool(self.doubts)
+
+    @property
+    def names_records(self) -> bool:
+        """Every doubt names a filed record, so a reread can replace those records and leave the rest."""
+        return bool(self.doubts) and all(RECORD_IDS.search(doubt) for doubt in self.doubts)
 
 
 def utc_iso(now: datetime) -> str:
@@ -143,6 +152,19 @@ def enqueue(db: sqlite3.Connection, source: Source, *, supersede_unread: bool = 
     # The id is written into record lines, so it must be one printable token.
     if not source.source_id or not source.source_id.isprintable() or any(c.isspace() for c in source.source_id):
         raise ValueError("source_id: must be one printable token")
+    if source.context:
+        # An adapter's header can quote another file, so any later read takes the newest one.
+        with db:
+            row = db.execute(
+                "SELECT context FROM source_versions WHERE source_id = ? AND version = ?",
+                (source.source_id, source.version),
+            ).fetchone()
+            if row is not None:
+                notes = [line for line in row[0].splitlines() if line.startswith(REOPEN_NOTE)]
+                db.execute(
+                    "UPDATE source_versions SET context = ? WHERE source_id = ? AND version = ?",
+                    ("\n".join([source.context, *notes]), source.source_id, source.version),
+                )
     if source.fingerprint and not source.recapture and source.history_day is None:
         # Capture can rewrite a file when nothing in it changed for the hub. Such a version is
         # not queued: the last version read already holds what it holds.
@@ -401,14 +423,17 @@ def repair_versions(db: sqlite3.Connection, source: Source) -> frozenset[str]:
 
 
 def due(db: sqlite3.Connection, limit: int, family: str = "", other_than: str = "") -> list[Source]:
-    """Due versions in the order seen, only of `family` when given, and none of `other_than`."""
-    history = "AND history_day IS NULL " if "history_day" in _columns(db) else ""
+    """Due versions in the order seen, only of `family` when given, and none of `other_than`.
+
+    A history day is read with its stretch, so it is due here only when its doubts name records.
+    """
     rows = db.execute(
         "SELECT * FROM source_versions WHERE state IN ('due', 'retrying') AND (? = '' OR family = ?) "
-        f"AND family != ? {history}ORDER BY seen_at, source_id, version LIMIT ?",
-        (family, family, other_than, limit),
+        "AND family != ? ORDER BY seen_at, source_id, version",
+        (family, family, other_than),
     )
-    return [_source(row) for row in rows]
+    found = (source for row in rows if (source := _source(row)).history_day is None or source.names_records)
+    return list(islice(found, limit if limit >= 0 else None))
 
 
 def history_sources(db: sqlite3.Connection, since: date, until: date) -> list[Source]:
@@ -431,6 +456,8 @@ def history_sources(db: sqlite3.Connection, since: date, until: date) -> list[So
 
 
 def history_due(source: Source) -> bool:
+    if source.names_records:
+        return False
     return source.state in {"due", "retrying"} or (source.state == "skipped" and source.reason == FILED_FOR_SEARCH)
 
 
@@ -554,6 +581,9 @@ def reopen_row(
         )
         if cursor.rowcount != 1:
             return False
+    context = " ".join(context.split())
+    if context:
+        context = REOPEN_NOTE + context
     if context and f"\n{context}\n" not in f"\n{source.context}\n":
         separator = "\n" if source.context and not source.context.endswith("\n") else ""
         db.execute(
