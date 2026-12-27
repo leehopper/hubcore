@@ -1,7 +1,7 @@
 """Rebuild the queue from the vault after the state folder is lost.
 
-Every record cites `source-id@version`, and a version is the hash of the source file's bytes, so a
-cited version still on disk names its own file. No model is called and nothing is committed.
+Every record cites `source-id@version`. A document page names its versions. A captured file
+names its own version by its content hash. No model is called and nothing is committed.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
-from hubcore import corrections, queue
+from hubcore import corrections, document_reads, documents, queue
 from hubcore.publish import (
     HISTORY_TRAILER,
     HistoryCitation,
@@ -88,7 +88,16 @@ def requeue(settings: Settings, db: sqlite3.Connection, now: datetime | None = N
         for source_id, version in restored:
             if len(on_disk.get(version, ())) == 1:
                 paths.setdefault(source_id, set()).add(on_disk[version][0])
+        pages = documents.scan(settings) if any(uid.startswith(document_reads.PREFIX) for uid, _ in restored) else {}
+        joined = documents.stubs(settings) if pages else {}
         for source_id, version in sorted(restored):
+            uid = source_id.removeprefix(document_reads.PREFIX)
+            page = documents.resolve_join(uid, pages, joined) if source_id.startswith(document_reads.PREFIX) else None
+            if page and (exact := next((v for v in page.versions if v.sha.startswith(version)), None)):
+                landed = times.get(f"{source_id}@{version}", now)
+                source = document_reads.source_for(settings, page, exact, landed)
+                counts[queue.restore_landed(db, replace(source, source_id=source_id, settled_at=landed))] += 1
+                continue
             if captured := owner_sources.get((source_id, version)):
                 landed = times.get(f"{source_id}@{version}", now)
                 counts[queue.restore_landed(db, replace(captured, settled_at=landed))] += 1

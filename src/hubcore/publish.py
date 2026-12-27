@@ -290,7 +290,13 @@ def _validate(
     if not records:
         return ()
     known = subjects(settings) if known is None else known
-    if evidence is not None or historical or source.rereading or source.history_day is not None:
+    if (
+        source.family == queue.DOCUMENT_TEXT
+        or evidence is not None
+        or historical
+        or source.rereading
+        or source.history_day is not None
+    ):
         text = versions.cited_text(settings, source) if evidence is None else evidence
         changed = text is None
     else:

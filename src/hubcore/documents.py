@@ -329,6 +329,11 @@ def _entry(line: str) -> Version | Occurrence | None:
     return None
 
 
+def first_share(document: Document, version: Version) -> Occurrence | None:
+    shares = [o for o in document.occurrences if o.version == version.sha[:16]]
+    return min(shares, key=lambda o: o.at) if shares else None
+
+
 def parse(text: str, path: Path) -> Document | None:
     """A document page, or None when its header is not one. Lines that are not entries are ignored."""
     header = header_fields(text)

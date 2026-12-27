@@ -20,7 +20,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from hubcore import activity, briefs, corrections, documents, queue, reader, topics, versions
+from hubcore import activity, briefs, corrections, document_reads, documents, queue, reader, topics, versions
 from hubcore.layout import Subject, participant_keys, subjects, topic_key
 from hubcore.publish import (
     CORRECTED,
@@ -156,18 +156,18 @@ def parts(text: str, limit: int) -> list[str]:
     return [*result, current] if current or not result else result
 
 
-def _template(settings: Settings, name: str) -> str:
+def _template(settings: Settings, name: str, *, document: bool = False) -> str:
     if not settings.librarian.command:
         raise SettingsError("librarian.command: required for intake and nightly")
     path = settings.librarian.writer_prompt if name == "writer" else settings.librarian.nightly_prompt
-    return load_template(settings, name, path, f"librarian.{name}_prompt")
+    return load_template(settings, name, path, f"librarian.{name}_prompt", document=document)
 
 
-def load_template(settings: Settings, name: str, path: Path | None, key: str) -> str:
+def load_template(settings: Settings, name: str, path: Path | None, key: str, *, document: bool = False) -> str:
     if path:
         template = briefs.worded(settings.brief, path.read_text(encoding="utf-8"))
     else:
-        template = briefs.prompt(settings.brief, name)
+        template = briefs.prompt(settings.brief, name, document=document)
     try:
         template.format(owner="", agent="", subjects="", header="", text="")
     except (KeyError, ValueError, IndexError, AttributeError) as error:
@@ -625,9 +625,10 @@ def _prompts(
 ) -> list[IntakePart]:
     """Build part prompts from captured bytes or a queued version."""
     rereading = source.rereading
+    document = source.family == queue.DOCUMENT_TEXT
     if capture is not None:
         body = capture.content.decode("utf-8")
-    elif rereading:
+    elif document or rereading:
         body = versions.cited_text(settings, source)
         if body is None:
             publish(settings, db, source, [], invalid=(Refusal(1, "source_missing"),))
@@ -645,7 +646,12 @@ def _prompts(
             # These bytes are gone; the adapter queues the file's new version on its own.
             skip(settings, db, source, queue.UNREAD, now=datetime.now(UTC))
             return []
-    pieces = parts(body, settings.librarian.part_chars)
+    if document:
+        # One call holds the whole document, so its limit on records is the document's and not a part's.
+        pieces = [body]
+        template = _template(settings, "writer", document=True)
+    else:
+        pieces = parts(body, settings.librarian.part_chars)
     earlier = None if rereading or capture is not None else versions.read_before(settings, db, source)
     if earlier is not None:
         # A later version is sent whole, so the new part is read in its context, and only the
@@ -1038,7 +1044,7 @@ def intake(settings: Settings, db: sqlite3.Connection, limit: int | None = None)
         with ExitStack() as stack:
             routing = WriterPass(settings, stack)
             jobs: list[tuple[queue.Source, list[IntakePart]]] = []
-            # Documents are judged by their own pass, not read for records.
+            document_reads.offer(settings, db)
             due = queue.due(db, limit if limit is not None else -1, other_than=documents.FAMILY)
             # A version the vault already holds records for was read before the queue was lost.
             filed = citations(settings) if due else {}
@@ -1098,12 +1104,12 @@ def intake(settings: Settings, db: sqlite3.Connection, limit: int | None = None)
                 )
                 if prompts:
                     jobs.append((source, prompts))
-                elif (
-                    source.recapture
-                    and (finished := queue.get(db, source.source_id, source.version))
-                    and finished.state in {"landed", "skipped"}
-                ):
-                    stats[finished.state] += 1
+                elif source.recapture or source.family == queue.DOCUMENT_TEXT:
+                    finished = queue.get(db, source.source_id, source.version)
+                    if finished and finished.state in {"landed", "skipped"}:
+                        stats[finished.state] += 1
+                    elif finished and finished.attempts > source.attempts:
+                        stats["refused"] += 1
             requests = [
                 ReadRequest(writer(settings, source.source_id), [part.prompt for part in parts])
                 for source, parts in jobs

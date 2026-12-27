@@ -206,6 +206,7 @@ Run `hub intake` to read due versions. Use `--limit 10` to take a small batch an
 | `part_chars` | 40000 | `20000` | Split long sources near this character count at headings or paragraph breaks. |
 | `people_in_map` | `"all"` | `"keyed"` | Limit the people shown to intake using source and participant keys. |
 | `fallback` | None | `"reserve"` | Named writer to try on command failure. |
+| `read_documents_from` | Unset | `"2025-01-01"` | First local share day to include in document reads. |
 | `settle_by_code` | [] | `["calendar:"]` | Skip first reads with these source ID prefixes. The source remains searchable. |
 | `writer_prompt` | Packaged writer | `"/path/to/write.md"` | Absolute path for a complete intake template. |
 | `nightly_prompt` | Packaged nightly | `"/path/to/review.md"` | Absolute path for the topic template. |
@@ -358,6 +359,12 @@ Choose sources in [the source guide](sources.md). Run each capture by hand first
 For larger imports use `hub enqueue --batch /path/to/rows.jsonl`. Give one JSON object per line. A row can be as small as `{"family":"notes","source_id":"notes:seeds","path":"sources/seeds.md","scope":"garden"}`. Optional fields include `context`, `keys`, `fingerprint` and `recapture`. If a file changes after capture, offer the new bytes so the queue can identify the right version.
 
 Use `hub documents --batch /path/to/shares.jsonl --dry-run` to preview shared files. Supply one row per occurrence, in share order. Include `token`, `sha`, `shared_at`, `place`, `by`, `extract` and `title`. The token identifies where a version appeared. Use the original file's SHA-256 digest and a timestamp with an offset. The place names the thread page. Give paths relative to the hub. You can add `words`, `label`, `original`, `upstream`, `sensitive` and scope or keys. A stable upstream ID groups revisions of a file.
+
+### Records from shared files
+
+Set `read_documents_from = "2025-01-01"` under `[librarian]`. Run `hub bind`, then `hub intake`. Each settled document is read once, in its newest version when offered. Later versions are not read. The newest version must have been first shared on or after that day in the hub's time zone. Moving the date back includes older documents. Removing the setting stops new offers. Queued reads still run.
+
+The same bytes get one read per scope. A document goes to the writer whole in one call, so the limit of twelve records is the document's. Extracts over six times `part_chars` in bytes stay searchable without a read. Match `prefixes = ["document-text:"]` in `[[librarian.writers]]` or use the default writer. Open a citation with `hub read document-text:ID@VERSION`.
 
 ### Run jobs
 

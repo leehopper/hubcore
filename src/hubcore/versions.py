@@ -78,6 +78,8 @@ def read_before(settings: Settings, db: sqlite3.Connection, source: queue.Source
     None means the whole source is new to the hub: no earlier version was read, or its text is no
     longer in history. A version that was replaced before it was read does not count.
     """
+    if source.family == queue.DOCUMENT_TEXT:
+        return None
     row = db.execute(
         "SELECT version FROM source_versions WHERE source_id = ? AND path = ? AND version != ? AND seen_at <= ? "
         f"AND (recapture = 1 OR ({queue.WAS_READ} AND reason != ?)) ORDER BY seen_at DESC, settled_at DESC LIMIT 1",
@@ -132,6 +134,9 @@ def cited_text(settings: Settings, source: queue.Source, *, working: bytes | Non
 
     A turn withheld since then is left out.
     """
+    if source.family == queue.DOCUMENT_TEXT:
+        content = queue.current_bytes(settings, source)
+        return content.decode() if content is not None else None
     try:
         path = queue.source_path(settings, source.path)
     except ValueError:

@@ -126,6 +126,7 @@ class Librarian:
     people_in_map: str = "all"
     fallback: str = ""
     settle_by_code: tuple[str, ...] = ()
+    read_documents_from: date | None = None
 
     @property
     def default_writer(self) -> Writer:
@@ -786,6 +787,7 @@ def _librarian(data: dict) -> Librarian:
         "people_in_map",
         "fallback",
         "settle_by_code",
+        "read_documents_from",
     }
     unknown = sorted(table.keys() - known)
     if unknown:
@@ -811,6 +813,9 @@ def _librarian(data: dict) -> Librarian:
         people_in_map,
         _value(table, "fallback", str, "librarian") if "fallback" in table else "",
         _strings(table, "settle_by_code", "librarian", []),
+        calendar_day(table["read_documents_from"], "librarian.read_documents_from")
+        if "read_documents_from" in table
+        else None,
     )
     _validate_fallbacks(config)
     return config

@@ -14,6 +14,7 @@ from pathlib import Path
 from hubcore.records import RECORD_IDS
 from hubcore.settings import Settings
 
+DOCUMENT_TEXT = "document-text"
 STATES = ("due", "retrying", "landed", "skipped", "attention")
 # Skip reasons the core gives itself. A version skipped as UNREAD was never read, so a later
 # version is not compared with it.
@@ -140,7 +141,14 @@ def source_path(settings: Settings, relative: str) -> Path:
 
 
 def current_bytes(settings: Settings, source: Source) -> bytes | None:
-    """Return the working file's bytes when they match this queued version."""
+    """Resolve a document extract or return the working bytes matching this queued version."""
+    if source.family == DOCUMENT_TEXT:
+        from hubcore.document_reads import extract
+
+        try:
+            return extract(settings, source).encode()
+        except (OSError, ValueError):
+            return None
     try:
         content = source_path(settings, source.path).read_bytes()
     except (OSError, ValueError):
@@ -420,6 +428,14 @@ def repair_versions(db: sqlite3.Connection, source: Source) -> frozenset[str]:
         (source.source_id, utc_iso(source.seen_at)),
     )
     return frozenset(row[0] for row in rows)
+
+
+def update_scope(db: sqlite3.Connection, source_id: str, version: str, scope: str) -> None:
+    with db:
+        db.execute(
+            "UPDATE source_versions SET scope = ? WHERE source_id = ? AND version = ? AND state IN ('due', 'retrying')",
+            (scope, source_id, version),
+        )
 
 
 def due(db: sqlite3.Connection, limit: int, family: str = "", other_than: str = "") -> list[Source]:

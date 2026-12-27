@@ -542,7 +542,8 @@ def source_citation(settings: Settings, name: str) -> tuple[str, str] | None:
     if not match:
         return None
     path = queue.cited_path(settings, citation) or queue.cited_path(settings, match[1])
-    return path, match[2]
+    # A cited document page may since have been joined into another.
+    return _joined(settings, path) if path else path, match[2]
 
 
 def _read_source_version(settings: Settings, path: str, version: str, offset: int, limit: int) -> ReadResult:
@@ -591,6 +592,8 @@ def read(
             if not path or (version and version != cited_version):
                 return ReadResult("missing")
             name, version = path, cited_version
+            if Path(name).parent == Path(settings.layout.documents) and _safe(settings, name):
+                return _version(settings, name, version, view or "text", offset, limit)
     if version and view in {"", "text", "source"} and is_source_path(settings, name):
         return _read_source_version(settings, name, version, offset, limit)
     result = resolve(settings, db, _joined(settings, name))

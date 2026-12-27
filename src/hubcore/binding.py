@@ -20,8 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from hubcore import briefs, documents, librarian, queue
-from hubcore.documents import Document, Occurrence, Verdict, Version
+from hubcore import briefs, document_reads, documents, librarian, queue
+from hubcore.documents import Document, Verdict, Version
 from hubcore.settings import Settings, Writer
 from hubcore.subject_map import handle_map, map_entries, resolve
 
@@ -172,17 +172,12 @@ def _thread_start(settings: Settings, place: str) -> str:
     return _clean(_FRONT.sub("", _read(path, 6000), count=1))[:400]
 
 
-def _first_share(document: Document, version: Version) -> Occurrence | None:
-    shares = [o for o in document.occurrences if o.version == version.sha[:16]]
-    return min(shares, key=lambda o: o.at) if shares else None
-
-
 def features(settings: Settings, document: Document, version: Version) -> Features:
     body = _body(settings, version.extract)
     title, heading = _inside_title(settings, version, body)
     found = _LABEL_INSIDE.search(" ".join([title, heading, body[:800]]))
     outline = [line.lstrip("# ").strip()[:80] for line in body.splitlines() if line.startswith("#")][:40]
-    shared = _first_share(document, version)
+    shared = documents.first_share(document, version)
     name = version.label or document.title
     card = {
         "file_name": name,
@@ -415,6 +410,7 @@ def bind(settings: Settings, db: sqlite3.Connection, limit: int | None = None) -
                 counted, failure = _settle(settings, db, job, actual, reply, routing)
                 stats.update(counted)
                 first_failure = first_failure or failure
+        document_reads.offer(settings, db)
         for state in ("retrying", "attention"):
             stats[state] = db.execute(
                 "SELECT COUNT(*) FROM source_versions WHERE family = ? AND state = ?", (documents.FAMILY, state)

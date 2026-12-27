@@ -53,6 +53,13 @@ Rules
 <!-- section: skip -->
 - A source with nothing worth finding later gets outcome "skip", a short reason and no records. Examples: automatic notices, sign-in codes, marketing, greetings, thanks, acknowledgements, and arranging that is already over.
 <!-- end: skip -->
+<!-- section: document -->
+- This source is a document: a file shared in chat or kept in a cloud drive, in the version the header names. Write records only when the document reports on work: what was decided, promised, changed, finished, blocked, at risk or due, and who is responsible. A status update, a review, a handoff plan, a readout or a set of meeting notes usually does. Reference material, a template, a tutorial, general advice or a description of how something is built gets outcome skip: its contents stay in the file, and search finds them.
+- The document speaks for its author. Name the author when the header or the text gives one; otherwise write "the document says". A draft, a proposal or a plan that the document does not show as agreed is a proposal, whatever its wording: a statement of work or a plan marked draft settles nothing. A date is the document's own; when it gives none, use the day it was shared.
+- State each point with what makes it useful later, its number, date, name, condition or reason, and quote the span that carries it. Never retell the document: write at most twelve records, the ones a colleague picking this work up would need.
+- Copy the quote from the document body, never from the sharing message, and keep every symbol even when it looks wrong.
+- If you file a record under a person, name that person in the statement.
+<!-- end: document -->
 <!-- section: limit -->
 - Write as few records as carry the above, and never more than twenty. When a long source holds more than twenty can carry, commitments and decisions come first.
 <!-- end: limit -->

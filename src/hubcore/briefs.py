@@ -93,12 +93,14 @@ def worded(brief: Brief, text: str) -> str:
     return text.replace("{party}", brief.party).replace("{kinds}", kinds)
 
 
-def prompt(brief: Brief, name: str) -> str:
+def prompt(brief: Brief, name: str, *, document: bool = False) -> str:
     """One packaged prompt as this hub reads it, its other placeholders still to be filled in."""
     own = brief.sections.get(name, {})
     names = {"owner": brief.owner, "agent": brief.agent}
 
     def section(match: re.Match[str]) -> str:
+        if name == "writer" and match[1] == ("limit" if document else "document"):
+            return ""
         text = match[2]
         if match[1] in own:
             text = NAMED.sub(lambda named: names[named[1]], own[match[1]])
