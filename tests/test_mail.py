@@ -465,6 +465,128 @@ def test_a_thread_whose_messages_are_all_automated_gives_nothing(tmp_path: Path)
     assert {"skipped_robot_sender", "skipped_category"} <= result.counts.keys()
 
 
+def automated(mid: str, label: str = "CATEGORY_UPDATES", attachment: tuple[str, str, str] | None = None) -> dict:
+    notice = message(mid, "Water Office <billing@city.example>", "Your bill is due June 3.", attachment=attachment)
+    return {**notice, "labelIds": ["INBOX", label]}
+
+
+@pytest.mark.parametrize(
+    ("labels", "offered"),
+    [
+        (["CATEGORY_UPDATES"], True),
+        (["CATEGORY_FORUMS"], True),
+        (["CATEGORY_PROMOTIONS"], False),
+        (["CATEGORY_SOCIAL"], False),
+        (["CATEGORY_PROMOTIONS", "CATEGORY_UPDATES"], True),
+    ],
+)
+def test_automated_mail_outside_promotions_and_social_is_offered_under_its_own_family(
+    tmp_path: Path, labels: list[str], offered: bool
+) -> None:
+    thread = [automated(f"19a000000000000{n}", label) for n, label in enumerate(labels, 1)]
+    result = hub_mail.mail_rows(
+        tmp_path,
+        FakeGmail({THREAD: thread}),
+        NOW,
+        PEOPLE,
+        OWNER,
+        DRY,
+        tools=TOOLS,
+        automated=hub_mail.Automated("notice"),
+    )
+    assert [row["family"] for row in result.sources] == ["notice"] * offered
+
+
+@pytest.mark.parametrize(
+    ("invitations", "method", "offered"), [(True, "REQUEST", 1), (False, "REQUEST", 0), (False, '"PUBLISH"', 1)]
+)
+def test_an_invitation_stays_out_where_the_hub_reads_its_calendar_and_a_booking_does_not(
+    tmp_path: Path, invitations: bool, method: str, offered: int
+) -> None:
+    invite = message(
+        "19a0000000000001",
+        "Dana Ray <dana@orchard.example>",
+        "Harvest walk",
+        attachment=("invite.ics", "text/calendar", "ics"),
+    )
+    invite["payload"]["parts"][1]["headers"] = [{"name": "Content-Type", "value": f"text/calendar; method={method}"}]
+    result = hub_mail.mail_rows(
+        tmp_path,
+        FakeGmail({THREAD: [invite]}),
+        NOW,
+        PEOPLE,
+        OWNER,
+        DRY,
+        tools=TOOLS,
+        automated=hub_mail.Automated("notice", invitations=invitations),
+    )
+    assert len(result.sources) == offered
+
+
+@pytest.mark.parametrize(
+    ("text", "offered"),
+    [
+        ("Your verification code is 482913. It expires in ten minutes.", 0),
+        ("482 913 is your sign-in code.", 0),
+        ("Your security code:482913", 0),
+        ("G-482913 is your verification code.", 0),
+        ("Your confirmation number is 482913.", 1),
+        ("Call 505-555-0142 about your new access code policy.", 1),
+    ],
+)
+def test_a_sign_in_code_keeps_an_automated_thread_out(tmp_path: Path, text: str, offered: int) -> None:
+    gmail = FakeGmail({THREAD: [message("19a0000000000001", "Bank <no-reply@bank.example>", text)]})
+    notice = hub_mail.Automated("notice")
+    result = hub_mail.mail_rows(tmp_path, gmail, NOW, PEOPLE, OWNER, DRY, tools=TOOLS, automated=notice)
+    assert len(result.sources) == offered
+
+
+def test_an_automated_threads_links_are_filed_as_their_site_only(tmp_path: Path) -> None:
+    text = "Renew by June 3: https://city.example/reset?token=abc123 or <https://pay.city.example/x/y>."
+    gmail = FakeGmail({THREAD: [message("19a0000000000001", "City <no-reply@city.example>", text)]})
+    vault = git_vault(tmp_path)
+    out = hub_thread.Output(hub_thread.locked_writer(tmp_path / "publish.lock", bin_dir=None), DRY.settles)
+    notice = hub_mail.Automated("notice")
+    (row,) = hub_mail.mail_rows(vault, gmail, NOW, PEOPLE, OWNER, out, tools=TOOLS, automated=notice).sources
+    assert "Renew by June 3: https://city.example or <https://pay.city.example>." in (vault / row["path"]).read_text()
+
+
+def test_an_automatic_answer_leaves_the_owners_own_mail_as_mail(tmp_path: Path) -> None:
+    sent = message(
+        "19a0000000000001", f"Alex Owner <{ACCOUNT}>", "I will bring it Friday.", headers={"To": "pat@b.example"}
+    )
+    sent["labelIds"] = ["SENT"]
+    away = message("19a0000000000002", "Pat <pat@b.example>", "I am away.", headers={"Auto-Submitted": "auto-replied"})
+    gmail = FakeGmail({THREAD: [sent, away]})
+    notice = hub_mail.Automated("notice")
+    result = hub_mail.mail_rows(tmp_path, gmail, NOW, PEOPLE, OWNER, DRY, tools=TOOLS, automated=notice)
+    assert [row["family"] for row in result.sources] == ["mail"]
+
+
+def test_an_automated_thread_becomes_mail_with_its_files_once_a_person_writes(tmp_path: Path) -> None:
+    first = automated("19a0000000000001", attachment=("bill.pdf", "application/pdf", "pdf"))
+    gmail = FakeGmail({THREAD: [first]}, {"pdf": tiny_pdf("Water bill")})
+    vault = git_vault(tmp_path)
+    lock = tmp_path / "publish.lock"
+    assert ensure_ignored(vault, lock, bin_dir=None) == ""
+    out = hub_thread.Output(hub_thread.locked_writer(lock, bin_dir=None), DRY.settles)
+
+    def capture() -> hub_mail.Result:
+        notice = hub_mail.Automated("notice")
+        return hub_mail.mail_rows(vault, gmail, NOW, PEOPLE, OWNER, out, tools=TOOLS, automated=notice)
+
+    alone = capture()
+    assert ([row["family"] for row in alone.sources], alone.documents) == (["notice"], [])
+    assert "- bill.pdf" in (vault / alone.sources[0]["path"]).read_text()
+
+    gmail.threads[THREAD].append(
+        message("19a0000000000002", "Pat <pat@city.example>", "I can waive the fee.", at="2026-11-13T15:00:00Z")
+    )
+    answered = capture()
+    assert [row["family"] for row in answered.sources] == ["mail"]
+    assert [row["title"] for row in answered.documents] == ["bill.pdf"]
+
+
 def test_a_later_run_lists_mail_from_the_first_days_of_a_five_day_outage(tmp_path: Path) -> None:
     (tmp_path / "raw/gmail").mkdir(parents=True)
     gmail = FakeGmail({})
@@ -1848,6 +1970,33 @@ def test_hub_mail_dry_run_reads_gmail_without_creating_state(
     assert any(f"/threads/{THREAD}" in url for url in gmail.urls)
     assert not settings.root.exists()
     assert not settings.state.exists()
+
+
+def test_hub_mail_files_automated_mail_only_for_the_account_that_asks(
+    hub: Settings, settings_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_mail(settings_path, hub.state / "capture.sqlite", "mail", "mail-side")
+    text = settings_path.read_text()
+    settings_path.write_text(
+        text.replace('ledger_family = "mail-side"\n', 'ledger_family = "mail-side"\nautomated_family = "notice"\n')
+    )
+    first = FakeGmail({THREAD: [automated("19a0000000000001")]})
+    second = FakeGmail({"28c0a1b2c3d4e5f6": [automated("29b0000000000001")]})
+    serve_accounts(monkeypatch, {"mail": (ACCOUNT, first), "mail-side": ("side@fernhill.example", second)})
+
+    argv = ["--settings", str(settings_path)]
+    assert mail_job.main([*argv, "--since", "2026-11-01"]) == 0, capsys.readouterr().out
+    with queue.open_db(load(settings_path)) as db:
+        rows = [tuple(row) for row in db.execute("SELECT family, source_id FROM source_versions")]
+    assert rows == [("notice", "mail:mail-side:28c0a1b2c3d4e5f6")]
+    searches = [
+        urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["q"][0]
+        for gmail in (first, second)
+        for url in gmail.urls
+        if urllib.parse.urlsplit(url).path.endswith("/threads")
+    ]
+    assert ["-category:updates" in search for search in searches] == [True, False]
+    assert all("-category:promotions" in search for search in searches)
 
 
 @pytest.mark.parametrize("bounded", [False, True])

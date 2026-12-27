@@ -60,10 +60,15 @@ ledger_family = "garden_mail"
 | `accounts` | Required for Gmail | `[{credentials = "/path/to/mail.json", ledger_family = "mail"}]` | One row per mailbox. |
 | `accounts.credentials` | Required | `"/path/to/mail.json"` | Google authorized user file for this account. |
 | `accounts.ledger_family` | Required | `"garden_mail"` | Unique queue of mail receipts. Use letters, digits, underscores or dashes. |
+| `accounts.automated_family` | None | `"notice"` | Also file automated mail, under this source family. By default it is left out. |
 
 Try `hub-mail --dry-run`, then `hub-mail`. For a local date range use `hub-mail --since 2026-01-01 --until 2026-01-31`. Both dates count. Use `--until` with `--since`.
 
 A matching message selects the whole thread. The collector filters automated messages, list traffic and invitations. It queues the thread and offers attachments separately. A refusal for one file can retry by itself.
+
+A bill, a renewal or a government notice is automated mail too. Set `accounts.automated_family` to let the writer judge threads where only machines wrote. Gmail's Promotions and Social mail still stays out, and so do invitations when `[calendar]` reads the same account. A thread with a sign-in code stays out as well, found by its wording, so an unusual one can get through. Links are cut to their site, because some of them reset a password. Attachments are named in the thread and not filed.
+
+Expect many more writer calls, most of them ending in a skip, and say in the brief which notices are worth a record. The [open list](manual.md#open-list) reads only the families you name for it, so it leaves these threads out. A thread becomes ordinary mail once someone else writes in it or the owner answers it. An account that is already running reads seven days back when you add the setting. Use `--since` for older mail.
 
 Open a thread to compare the sender's words with the quoted messages below them. For example, when Sam forwards a seed order, the owner can be the recipient without having placed the order. The participant keys also help match people. A role address alone gives little evidence of a person's name.
 

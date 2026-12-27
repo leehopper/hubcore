@@ -29,6 +29,7 @@ from hubhost.people import address_party
 class Account:
     credentials: Path
     ledger_family: str
+    automated: mail.Automated | None = None
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,8 @@ class MailCapture:
         return self.problems + self.notices
 
 
-def mail_accounts(table: Mapping[str, object]) -> tuple[Account, ...]:
+def mail_accounts(table: Mapping[str, object], *, calendar: Path | None = None) -> tuple[Account, ...]:
+    """Read the account rows; `calendar` is the sign-in file of the calendar the hub reads."""
     rows = table.get("accounts")
     if not isinstance(rows, list) or not rows:
         raise SettingsError("[mail] accounts: configure at least one [[mail.accounts]]")
@@ -69,7 +71,16 @@ def mail_accounts(table: Mapping[str, object]) -> tuple[Account, ...]:
             raise SettingsError("[[mail.accounts]] ledger_family: expected a unique name of letters, digits, _ or -")
         assert credentials is not None
         families.add(family)
-        accounts.append(Account(credentials, family))
+        automated = row.get("automated_family")
+        if automated is not None and (not isinstance(automated, str) or not mail.LEDGER_FAMILY.fullmatch(automated)):
+            raise SettingsError("[[mail.accounts]] automated_family: expected a name of letters, digits, _ or -")
+        accounts.append(
+            Account(
+                credentials,
+                family,
+                mail.Automated(automated, invitations=credentials != calendar) if automated else None,
+            )
+        )
     return tuple(accounts)
 
 
@@ -77,7 +88,9 @@ def read_mail_settings(settings: Settings) -> MailSettings:
     """Resolve the adapter tables once before any account is read."""
     table = adapter_table(settings.extra, "mail")
     capture = adapter_table(settings.extra, "capture")
-    accounts = mail_accounts(table)
+    accounts = mail_accounts(
+        table, calendar=adapter_path(adapter_table(settings.extra, "calendar"), "credentials", "calendar")
+    )
     people = owner_frame(settings)
     ledger = adapter_path(capture, "ledger", "capture", required=True)
     assert ledger is not None
@@ -112,6 +125,7 @@ def _capture_account(
         pending=pending,
         first_days=config.first_days,
         query=query,
+        automated=account.automated,
     )
 
 
@@ -191,17 +205,14 @@ def capture_mail(
         raise ValueError("hub.branch: repository is not ready")
     zone = settings.timezone
     now = datetime.now(zone)
-    query = None
-    if since is not None:
-        before = datetime.combine(until + timedelta(days=1), time.min, zone) if until is not None else None
-        query = mail.history_query(datetime.combine(since, time.min, zone), before)
+    before = datetime.combine(until + timedelta(days=1), time.min, zone) if until is not None else None
     problems = []
     notices = []
     rows: list[dict] = []
     accounts: dict[str, mail.Result] = {}
     addresses: list[tuple[Account, str]] = []
     for account in config.accounts:
-        if dry_run and query is not None:
+        if dry_run and since is not None:
             addresses.append((account, ""))
             continue
         try:
@@ -216,6 +227,9 @@ def capture_mail(
     for account, address in addresses:
         family = account.ledger_family
         pending = Capture(config.ledger, family, dry_run)
+        query = None
+        if since is not None:
+            query = mail.history_query(datetime.combine(since, time.min, zone), before, account.automated)
         try:
             result = _capture_account(settings, config, account, address, now, pending, query)
         except (OSError, ValueError) as error:
