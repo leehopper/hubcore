@@ -425,6 +425,37 @@ def test_sample_uses_the_writer_that_read_each_version_even_when_live_routes_cha
     assert "records in the weekly sample are unsupported" in finding
 
 
+def test_each_record_of_a_version_two_families_wrote_goes_to_the_other_familys_judge(
+    hub: Settings, settings_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = captured(hub, "shared", "The plan is agreed. The date is set. The room is booked.")
+    (example,) = file_records(hub, "Other work", writer_family="first")
+    kept, doubted, added = (
+        replace(example, statement=statement, quote=quote, source_id=source.source_id, version=source.version)
+        for statement, quote in (
+            ("Kept from the first reading.", "The plan is agreed"),
+            ("Doubted.", "The date is set"),
+            ("Added by the second reading.", "The room is booked"),
+        )
+    )
+    with closing(queue.open_db(hub)) as db:
+        assert publish(hub, db, source, [kept, doubted], writer_family="first").code == "landed"
+        queue.reopen(hub, source.source_id, source.version, [f"sample {record_id(doubted)}: Not in the source."])
+        again = queue.get(db, source.source_id, source.version)
+        assert again is not None
+        result = publish(hub, db, again, [kept, added], replaces={1: record_id(doubted)}, writer_family="second")
+        assert result.code == "landed", result
+    first_log = judge(settings_path, "first_judge", "")
+    second_log = judge(settings_path, "second_judge", "")
+    configure(settings_path, "second_judge", {"first": "first_judge"}, model_family="second")
+    assert call(settings_path, "sample", "--stats") == 0
+    counts = json.loads(capsys.readouterr().out)
+    assert counts["judges"] == {"first": 1, "second": 2} and counts["failed"] == {}
+    (to_first,) = prompts(first_log)
+    assert added.statement in to_first
+    assert any(kept.statement in prompt for prompt in prompts(second_log))
+
+
 def test_sample_with_legacy_settings_uses_prefix_and_default_routes_for_inferred_writers(
     hub: Settings, settings_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

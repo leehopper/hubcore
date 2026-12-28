@@ -255,7 +255,7 @@ Use `hub sample --dry-run --stats` to inspect a weekly draw. It shares places am
 | Setting | Default | Example | Use |
 | --- | --- | --- | --- |
 | `command` | Required | `["/path/to/judge"]` | Review one item. |
-| `model_family` | Unset | `"ash"` | Choose a judge outside all known writer families. |
+| `model_family` | Unset | `"ash"` | Choose a judge outside the family that wrote the record, or outside every family on its version when history cannot say which. |
 | `prefixes` | [] | `["meeting:"]` | Match source IDs when writer family is unknown. Supply prefixes or a family. |
 
 If a judge flags a topic, the nightly pass looks for another family to confirm it. It tries the main writer, writers without prefixes, judges and the default sample command. A flag waits if none can check it. This makes the model labels part of the review process. For example, two wrappers around the same model should both say `"oak"`.

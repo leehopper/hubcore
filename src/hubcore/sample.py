@@ -21,7 +21,7 @@ from typing import Any, NamedTuple
 
 from hubcore import corrections, documents, librarian, queue, versions
 from hubcore.layout import Subject, subjects, topic_key
-from hubcore.publish import UnfiledDoubt, published_writers, validate_reopen_reasons
+from hubcore.publish import UnfiledDoubt, published_writers, record_writers, validate_reopen_reasons
 from hubcore.records import Record, parse, record_id
 from hubcore.settings import Judge, Settings, SettingsError
 from hubcore.subject_map import handle_map, map_entries, resolve
@@ -352,6 +352,8 @@ def take(
         record, source = candidate
         item = candidate.item
         families = writers.get(candidate.citation, frozenset())
+        if record is not None and len(families) > 1:
+            families = record_writers(settings, record, families, head)
         base = Verdict(
             record_id(record) if record else "",
             record.subject if record else "",

@@ -178,6 +178,22 @@ def published_writers(settings: Settings, citations: set[str], head: str = "HEAD
     return found
 
 
+def record_writers(settings: Settings, record: Record, families: frozenset[str], head: str) -> frozenset[str]:
+    """The family that wrote one record of a version these families wrote; all of them when history cannot say.
+
+    A label names every family with a record under the version, so the one a commit adds wrote that commit's new lines.
+    """
+    path = record_path(settings, record).relative_to(settings.root)
+    added = git(settings, "log", "-1", "--first-parent", "--format=%H", f"-S{render(record)}", head, "--", str(path))
+    if not added:
+        return families
+    citation = f"{record.source_id}@{record.version}"
+    after, before = (
+        published_writers(settings, {citation}, commit).get(citation, frozenset()) for commit in (added, f"{added}^")
+    )
+    return after - before or families
+
+
 def commit_citations(subject: str, history_trailers: str) -> list[str]:
     if subject.startswith("records: "):
         return [subject.removeprefix("records: ").split(" ", 1)[0]]
