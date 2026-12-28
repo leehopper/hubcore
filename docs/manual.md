@@ -173,7 +173,9 @@ For citations into saved revisions see [reader settings](sources.md#settings-for
 
 Pass the prompt on stdin. Print the requested JSON on stdout, diagnostics on stderr and exit zero on success. Put each command argument in its own list element.
 
-`hub-claude` runs `claude`. It defaults to `--model claude-sonnet-5-5`, `--effort high` and `--timeout 900`. `--claude-bin /path/to/claude` selects a binary. `--addendum /path/to/rules.md` adds instructions. `--usage-log /path/to/log/usage.jsonl` saves usage per call.
+When the prompt asks for records, `HUB_REPLY_SCHEMA` in the command's environment holds the reply's shape as a JSON Schema. It is empty for other prompts. Pass it to a model that can follow one, or ignore it: the hub checks every reply either way.
+
+`hub-claude` runs `claude` and passes the schema with `--json-schema`. It defaults to `--model claude-sonnet-5-5`, `--effort high` and `--timeout 900`. `--claude-bin /path/to/claude` selects a binary. `--addendum /path/to/rules.md` adds instructions. `--usage-log /path/to/log/usage.jsonl` saves usage per call.
 
 ### The brief
 
@@ -335,7 +337,7 @@ Use the ID in the response to manage an item. `hub open show --id ID --evidence`
 - `hub open file ID --list garden` adds it to a list. Add `--off` to remove that membership.
 - `hub open join KEEP_ID RETIRE_ID` combines two lines. `hub open split ID EVIDENCE_ID` moves separate evidence to its own line. `hub open --tidy` asks the reader to find duplicates.
 - `hub open --second` runs the second reader with its own ledger. `hub open --look` searches later messages for evidence about outstanding items. Run `hub index` first.
-- `hub open misses --week 2026-06-01 --dry-run --stats` checks a week starting on Monday. The default is the last full week. The reviewer reads sent messages without seeing the list, then compares the results.
+- `hub open misses --week 2026-06-01 --dry-run --stats` checks a week starting on Monday. The default is the last full week. The reviewer reads sent messages without seeing the list, then compares what it found with the list and with what was said later in the same conversations.
 
 An agent can record a check with `hub open look ID --outcome settled --where sources/seed-order.md --quote "Sam Reed ordered peas"`. Use a real quote from the named file. A promise to order does not prove that Sam placed the order. Use `moved` with `--proves` to record progress or `brought` with `--proves` and `--next YYYY-MM-DD` to set a later check. Use `could_not_look` to explain a blocker with `--proves`. Use `let_go` with `--rule` to close under a rule. `hub open due` gives scheduled checks first, then up to twelve items without dates.
 

@@ -1,10 +1,12 @@
-"""Split a long text extract into parts that each fit one hub read, keeping every character."""
+"""Split a long text extract into parts that each fit one hub read, keeping every character, and join them again."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 from hubcore.page_window import escaped_chars
+from hubhost.hub_thread import read_header
 from hubhost.page_limit import READ_LIMIT_CHARS, READ_LIMIT_ESCAPED_CHARS
 
 # Renders one extract file from its header fields and body.
@@ -49,3 +51,23 @@ def extract_parts(rel: str, fields: dict, body: str, render: Render) -> list[tup
         remaining = remaining[low:]
         index += 1
     return writes
+
+
+def joined_text(vault: Path, first: Path) -> str:
+    """A saved extract's whole text, following each part to the next."""
+    parts = []
+    path = first
+    while True:
+        parts.append(path.read_text(encoding="utf-8").partition("\n---\n\n")[2])
+        following = read_header(path).get("next_part")
+        if not following:
+            return "".join(parts)
+        next_path = vault / following
+        if (
+            next_path.parent != first.parent
+            or next_path.is_symlink()
+            or not next_path.name.startswith(first.name.removesuffix(".extract.md") + ".part-")
+            or next_path.name <= path.name
+        ):
+            raise ValueError("invalid extract continuation")
+        path = next_path

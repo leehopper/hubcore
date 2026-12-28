@@ -25,7 +25,7 @@ from hubhost import capture_documents
 from hubhost import extractor as sax
 from hubhost.artifact_state import Capture, capture_failures, record_capture_failures
 from hubhost.capture_settings import adapter_path, adapter_table, read_capture_bin_dir, read_extraction_tools
-from hubhost.extract_parts import extract_parts
+from hubhost.extract_parts import extract_parts, joined_text
 from hubhost.google import GoogleHTTPError, get_bytes, get_download, google_session, iter_items
 from hubhost.hub_thread import one_line, read_header
 from hubhost.mail_job import filed_owner_names, offer_contacts
@@ -69,6 +69,9 @@ DRIVE_ID = re.compile(r"[A-Za-z0-9_-]{10,}")
 RAW = "raw/drive"
 ORIGINALS = "originals/drive"
 EXTRACT_TYPE = "drive-file"
+LOG_TIME = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+")
+# A form's answers carry such a time too, so only a table that names a refresh is a refresh log.
+LOG_WORD = re.compile(r"\brefresh", re.IGNORECASE)
 SLIDES_FAILURES = "drive_slides"
 SLIDES_REFRESH_LIMIT = 5
 
@@ -192,6 +195,8 @@ class Known:
     held: frozenset[str]
     extract_due: bool = False
     text_original: bool = False
+    # The latest version's saved text, when a Drive capture wrote it.
+    extract: str = ""
 
 
 def known_files(vault: Path, options: DriveOptions) -> tuple[dict[str, Known], bool]:
@@ -234,6 +239,7 @@ def known_files(vault: Path, options: DriveOptions) -> tuple[dict[str, Known], b
                 frozenset(held - unread),
                 bool(unread),
                 any(v.sha == page.latest and v.original.endswith(".txt") for v in versions),
+                next((v.extract for v in versions if v.sha == page.latest and v.sha[:16] in drive), ""),
             ),
         )
     known: dict[str, Known] = {}
@@ -252,6 +258,7 @@ def known_files(vault: Path, options: DriveOptions) -> tuple[dict[str, Known], b
                 before.held | version.held,
                 before.extract_due or version.extract_due,
                 before.text_original or version.text_original,
+                max((before.seen, before.extract), (version.seen, version.extract))[1],
             )
             if before
             else version
@@ -555,7 +562,7 @@ def drive_rows(
                 result.failed.append(item.name)
             continue
         prior = known.get(item.id)
-        if prior and got.sha in prior.held:
+        if prior and (got.sha in prior.held or (item.mime == SHEET and _only_logged(vault, prior, got.text))):
             result.counts["same_text"] += 1
         else:
             refresh_after = prior.seen if prior and prior.text_original and item.mime == SLIDES else None
@@ -576,6 +583,33 @@ def drive_rows(
     ]
     result.rows.sort(key=lambda row: row["shared_at"])
     return result
+
+
+def _only_logged(vault: Path, prior: Known, text: str) -> bool:
+    """Whether a workbook differs from its saved text only by refresh log rows that say what earlier ones said.
+
+    A connected sheet logs every refresh, and each row would otherwise make a version of the whole workbook.
+    """
+    try:
+        saved = joined_text(vault, vault / prior.extract) if prior.extract else ""
+    except (OSError, ValueError):
+        return False
+
+    def told(body: str) -> tuple[list[str], set[str], list[str]]:
+        rows, logged = list[str](), list[str]()
+        for table in re.split(r"\n\s*\n", body):
+            lines = [line for line in table.splitlines() if line.strip()]
+            log = any(LOG_TIME.search(line) and LOG_WORD.search(line) for line in lines)
+            for line in lines:
+                if log and LOG_TIME.search(line):
+                    logged.append(LOG_TIME.sub("", line))
+                else:
+                    rows.append(line)
+        # The newest row, at either end, says how the refresh stands now.
+        return rows, set(logged), logged[:1] + logged[-1:]
+
+    # The same text in other bytes can be a changed chart or comment, which the original shows.
+    return bool(saved) and saved != text and told(saved) == told(text)
 
 
 def _attempt_capture(

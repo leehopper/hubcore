@@ -96,3 +96,14 @@ def test_image_routes_to_the_supplied_reader(name: str, mime: str, extension: st
     assert "Harvest rose." in result.text
     assert "Seed count: 123.45" in result.text
     assert "The axis label is unreadable." in result.text
+
+
+def test_an_inline_picture_leaves_the_text_and_keeps_its_place() -> None:
+    data = "iVBORw0KGgo" * 40
+    page = f'<h1>Seed plan</h1><p><img alt="Bed map" src="data:image/png;base64,{data}"/></p><p>Order by May.</p>'
+    result = sax.extract(page.encode(), name="plan.html", tools=sax.ExtractionTools())
+    assert result.ok and "iVBOR" not in result.text
+    assert "Bed map" in result.text and "Order by May." in result.text
+    short = b"The prefix is data:image/png;base64,abc= in every case."
+    kept = sax.extract(short, name="note.md", tools=sax.ExtractionTools())
+    assert kept.text.strip() == short.decode()

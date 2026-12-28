@@ -29,6 +29,7 @@ STATE = "misses"
 CONTEXT_LINES = 40
 CONTEXT_DAYS = 3
 READ_CHARS = 20000
+LATER_CHARS = 200000
 _HEADING = re.compile(r"^\*\*(?P<name>.+?)(?:\*\*)? — ")
 # The address right before the time. A display name can hold another address, and a sender Gmail did
 # not confirm has a mark after the address, so neither matches as the owner.
@@ -98,6 +99,7 @@ class _Talk:
     messages: tuple[Message, ...]
     sent: frozenset[str]
     unread: int = 0
+    later: tuple[Message, ...] = ()
 
     @property
     def label(self) -> str:
@@ -144,6 +146,8 @@ def _talks(settings: Settings, db: sqlite3.Connection, first: str, last: str, no
             continue
         before = sorted((filing for filing in filings if "" < filing.day < first), key=lambda filing: filing.day)
         messages.extend(m for filing in before[-CONTEXT_DAYS:] for m in openlist._file_messages(settings, filing) or ())
+        after = [openlist._file_messages(settings, filing) for filing in filings if filing.day > last]
+        messages.extend(m for file in after for m in file or ())
         messages.sort(key=lambda message: message.sent)
         week = tuple(message for message in messages if first <= message.day <= last)
         sent = frozenset(m.key for m in week if _from_owner(m, family, settings.owner.name, mail))
@@ -154,7 +158,8 @@ def _talks(settings: Settings, db: sqlite3.Connection, first: str, last: str, no
             for line in message.text.splitlines()
             if line.strip()
         ]
-        yield _Talk(conversation, "\n".join(older[-CONTEXT_LINES:]), week, sent, files.count(None))
+        later = tuple(message for message in messages if message.day > last)
+        yield _Talk(conversation, "\n".join(older[-CONTEXT_LINES:]), week, sent, [*files, *after].count(None), later)
 
 
 def _split(talk: _Talk) -> Iterator[_Talk]:
@@ -288,8 +293,32 @@ def _ledger_rows(settings: Settings, ledger: Ledger, first: str) -> list[dict[st
     ]
 
 
+def _came_later(talks: list[_Talk], found: list[Found]) -> str:
+    """Each found row's conversation from its first promise or ask on, so a part since delivered is seen."""
+    start: dict[str, str] = {}
+    for row in found:
+        start[row.conversation] = min(row.sent, start.get(row.conversation, row.sent))
+    blocks = []
+    # A long conversation keeps its end, which every one of its rows came before.
+    room = min(READ_CHARS, LATER_CHARS // len(start))
+    for talk in talks:
+        if talk.label not in start:
+            continue
+        since = [message for message in (*talk.messages, *talk.later) if message.sent >= start[talk.label]]
+        text = "\n\n".join(f"[sent {message.sent}]\n{message.text}" for message in since)
+        cut = "[earlier messages are not shown]\n" if len(text) > room else ""
+        blocks.append(f"Conversation ID: {json.dumps(talk.label)}\n{cut}{text[-room:]}")
+    return "\n\n".join(blocks)
+
+
 def _match(
-    settings: Settings, judge: OpenReader, found: list[Found], rows: list[dict[str, Any]], first: str, last: str
+    settings: Settings,
+    judge: OpenReader,
+    found: list[Found],
+    rows: list[dict[str, Any]],
+    talks: list[_Talk],
+    first: str,
+    last: str,
 ) -> list[Found]:
     listed = []
     for number, row in enumerate(found, 1):
@@ -306,6 +335,7 @@ def _match(
                 "quote": row.quote,
                 "sent": row.sent,
                 "conversation": row.title,
+                "conversation ID": row.conversation,
                 "same conversation": near,
             }
         )
@@ -316,6 +346,7 @@ def _match(
         first=first,
         last=last,
         found="\n".join(json.dumps(row, ensure_ascii=False) for row in listed),
+        later=_came_later(talks, found),
         ledger="\n".join(
             json.dumps({k: v for k, v in row.items() if k != "conversations"}, ensure_ascii=False) for row in rows
         ),
@@ -380,7 +411,7 @@ def take(settings: Settings, db: sqlite3.Connection, week: date, *, now: datetim
         judge.model_family,
         sum(len(talk.sent) for talk in talks),
         sum(1 for talk in talks if talk.sent),
-        tuple(_match(settings, judge, found, rows, first, last) if found else ()),
+        tuple(_match(settings, judge, found, rows, talks, first, last) if found else ()),
         tuple(row for row in read if row.left_out),
         sum(part.unusable for part in reads),
         sum(talk.unread for talk in talks),

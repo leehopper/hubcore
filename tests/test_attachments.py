@@ -379,7 +379,7 @@ def test_invalid_extract_continuation_stays_due_without_blocking_the_next_upload
     captured = attachments.capture_attachments(hub, config, {}, dry_run=False)
 
     receipt = desktop["token"].rsplit("-", 1)[0]
-    assert captured.lines == [f"attachment {receipt} stays due (invalid attachment extract continuation)"]
+    assert captured.lines == [f"attachment {receipt} stays due (invalid extract continuation)"]
     assert capture_failures(config.ledger, config.ledger_family) == {receipt: "failed"}
     assert captured.rows == [desktop, card | {"words": card["words"].replace("Seed map", "Updated seed map")}]
 

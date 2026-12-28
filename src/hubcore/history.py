@@ -52,6 +52,7 @@ class Stretch:
         text = "\n".join(f"{day.date} {line}" for day in self.days for line in day.lines or ())
         rendered = librarian.render(
             template,
+            schema=librarian.WRITER_SCHEMA,
             owner=settings.owner.name,
             agent=settings.owner.agent,
             subjects=subject_map,

@@ -25,8 +25,14 @@ mode = open(d + "/mode").read().strip()
 if mode == "limit":
     print(json.dumps({{"is_error": True, "result": "You have hit your usage limit"}}))
     sys.exit(1)
+if mode == "unshaped":
+    print(json.dumps({{"is_error": True, "subtype": "error_max_structured_output_retries"}}))
+    sys.exit(1)
 reply = "" if mode == "empty" else '{{"outcome": "skip"}}'
-print(json.dumps({{"is_error": False, "result": reply, "usage": {{"input_tokens": 3, "output_tokens": 5}}}}))
+value = {{"is_error": False, "result": reply, "usage": {{"input_tokens": 3, "output_tokens": 5}}}}
+if mode == "shaped":
+    value |= {{"result": "Done.", "structured_output": {{"outcome": "skip"}}}}
+print(json.dumps(value))
 """
 
 
@@ -120,3 +126,26 @@ def test_a_hostile_subject_title_never_moves_the_boundary(
     system, stdin = through_core(fake, monkeypatch, hub, "nightly", subjects="", header=f"Root: {HOSTILE}", text="t")
     assert "planted" not in system and "Root:" not in system
     assert stdin.endswith(f"Root: {HOSTILE}\n\nt\n")
+
+
+def test_a_reply_schema_goes_to_the_cli_and_its_shaped_reply_comes_back(
+    fake: Path, monkeypatch: pytest.MonkeyPatch, hub: Settings
+) -> None:
+    fields = {"subjects": "", "header": "h", "text": "body"}
+    through_core(fake, monkeypatch, hub, "writer", **fields)
+    assert "--json-schema" not in sent(fake)[0], "a prompt with no schema asks for none"
+    (fake / "mode").write_text("shaped", encoding="utf-8")
+    through_core(fake, monkeypatch, hub, "writer", schema=librarian.WRITER_SCHEMA, **fields)
+    args, _ = sent(fake)
+    record = json.loads(args[args.index("--json-schema") + 1])["properties"]["records"]["items"]
+    assert "commitment" in record["properties"]["kind"]["enum"]
+
+
+def test_a_reply_that_never_fits_the_schema_is_a_bad_reply_and_not_a_failed_command(
+    fake: Path, monkeypatch: pytest.MonkeyPatch, hub: Settings
+) -> None:
+    (fake / "mode").write_text("unshaped", encoding="utf-8")
+    monkeypatch.setenv("FAKE_DIR", str(fake))
+    command = (str(HUB_CLAUDE), "--claude-bin", str(fake / "fake-claude"))
+    reply = librarian.call(hub, command, librarian.Prompt("text", schema=librarian.WRITER_SCHEMA))
+    assert (reply.value, reply.failed) == (None, "")

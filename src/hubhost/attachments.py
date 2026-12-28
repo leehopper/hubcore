@@ -22,7 +22,7 @@ from hubhost import extractor as sax
 from hubhost.artifact_state import record_capture_failures
 from hubhost.capture_documents import ensure_ignored, extracted, render_extract
 from hubhost.capture_settings import adapter_path, adapter_table, read_capture_bin_dir, read_extraction_tools
-from hubhost.extract_parts import extract_parts
+from hubhost.extract_parts import extract_parts, joined_text
 from hubhost.hub_thread import one_line, read_header
 from hubhost.process import clean
 from hubhost.session_withholds import read_marks
@@ -476,7 +476,7 @@ def _land(
                 files = extract_parts(
                     relative,
                     {**fields, "extractor": extractor},
-                    _saved_text(vault, saved),
+                    joined_text(vault, saved),
                     render_extract,
                 )
                 _commit(vault, lock, upload, receipt, files, bin_dir=config.bin_dir)
@@ -498,25 +498,6 @@ def _land(
         raise OSError(problem)
     _commit(vault, lock, upload, receipt, files, originals=[(original, got.original)], bin_dir=config.bin_dir)
     return True, got.extractor
-
-
-def _saved_text(vault: Path, first: Path) -> str:
-    parts = []
-    path = first
-    while True:
-        parts.append(path.read_text(encoding="utf-8").partition("\n---\n\n")[2])
-        following = read_header(path).get("next_part")
-        if not following:
-            return "".join(parts)
-        next_path = vault / following
-        if (
-            next_path.parent != first.parent
-            or next_path.is_symlink()
-            or not next_path.name.startswith(first.name.removesuffix(".extract.md") + ".part-")
-            or next_path.name <= path.name
-        ):
-            raise ValueError("invalid attachment extract continuation")
-        path = next_path
 
 
 def _commit(

@@ -186,3 +186,21 @@ def test_the_judge_is_never_from_the_family_that_wrote_the_list(settings_path: P
     settings_path.write_text(settings_path.read_text().replace("model_family = 'judge'", "model_family = 'reader'"))
     with pytest.raises(SettingsError, match=r"open\.misses\.model_family"):
         load(settings_path)
+
+
+def test_the_match_sees_what_came_after_the_promise_even_past_the_week(
+    hub: Settings, settings_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    setup(settings_path)
+    listed(settings_path, capsys, "Send Jamie the map.")
+    capture(hub, "jamie", "2026-01-06T09:00:00+00:00", "08:00 Jamie: Morning", day="2026-01-06")
+    said = "10:00 Owner Name: I will send the form and the map\n15:00 Owner Name: Map is half drawn"
+    capture(hub, "jamie", "2026-01-07T20:00:00+00:00", said)
+    capture(hub, "jamie", "2026-01-12T08:00:00+00:00", "07:00 Owner Name: Here is the form")
+    capture(hub, "robin", "2026-01-07T20:00:00+00:00", "10:00 Owner Name: Lunch was good")
+    judged(settings_path, [row("texts/texts:jamie", "I will send the form and the map")])
+    assert count(settings_path, capsys)["sent_messages"] == 3, "a later message is shown and not counted"
+    prompt = json.loads((settings_path.parent / "misses.jsonl").read_text().splitlines()[-1])
+    later = prompt.split("===== WHAT CAME LATER =====")[1].split("===== THE WHOLE LIST =====")[0]
+    assert "Map is half drawn" in later and "Here is the form" in later
+    assert "Morning" not in later and "Lunch" not in later

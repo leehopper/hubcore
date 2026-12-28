@@ -3,7 +3,8 @@
 Fails closed: a CLI error, a limit or an empty reply exits nonzero with one line on stderr, so the
 core leaves the source due. The prompt's stable instruction, whose length the core names in the
 environment, goes in the system prompt so the CLI caches it across calls; without one the prompt is
-sent whole.
+sent whole. A reply schema the core names there goes to the CLI, which has the model correct a reply
+that does not fit it.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
-from hubcore.librarian import STABLE_ENV
+from hubcore.librarian import SCHEMA_ENV, STABLE_ENV
 from hubhost.process import run_process
 
 SOUL = (
@@ -35,14 +36,16 @@ def split_prompt(prompt: str, stable: str) -> tuple[str, str]:
     return "", prompt
 
 
-def build_command(claude: str, model: str, effort: str, addendum: str, stable: str) -> list[str]:
+def build_command(claude: str, model: str, effort: str, addendum: str, stable: str, schema: str = "") -> list[str]:
     system = f"{SOUL}\n\n{stable}" if stable else SOUL
     command = [
         claude, "-p", "--model", model, "--effort", effort, "--tools", "",
         "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence",
         "--system-prompt", system, "--output-format", "json",
     ]  # fmt: skip
-    return [*command, "--append-system-prompt", addendum] if addendum else command
+    if addendum:
+        command += ["--append-system-prompt", addendum]
+    return [*command, "--json-schema", schema] if schema else command
 
 
 def one_line(text: str) -> str:
@@ -61,9 +64,14 @@ def call(command: Sequence[str], stdin: str, timeout: float) -> tuple[str, dict,
     except ValueError:
         return "", {}, f"exit {result.exit_code}: {one_line(result.stderr or result.stdout)}"
     usage = value.get("usage") or {}
+    # The model never met the schema, which is a bad reply and not a failed command: the core counts it
+    # against the source, so one source cannot fail every pass unseen.
+    if value.get("subtype") == "error_max_structured_output_retries":
+        return "no reply in the shape asked for", usage, ""
     if result.exit_code or value.get("is_error"):
         return "", usage, f"exit {result.exit_code}: {one_line(str(value.get('result') or result.stderr))}"
-    reply = str(value.get("result") or "")
+    shaped = value.get("structured_output")
+    reply = json.dumps(shaped, ensure_ascii=False) if shaped is not None else str(value.get("result") or "")
     return reply, usage, "" if reply.strip() else "empty reply"
 
 
@@ -83,7 +91,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         addendum = args.addendum.read_text(encoding="utf-8").strip() if args.addendum else ""
         stable, stdin = split_prompt(prompt, os.environ.get(STABLE_ENV, ""))
-        command = build_command(args.claude_bin, args.model, args.effort, addendum, stable)
+        schema = os.environ.get(SCHEMA_ENV, "")
+        command = build_command(args.claude_bin, args.model, args.effort, addendum, stable, schema)
         reply, usage, failure = call(command, stdin, args.timeout)
         if args.usage_log and usage:
             args.usage_log.parent.mkdir(parents=True, exist_ok=True)

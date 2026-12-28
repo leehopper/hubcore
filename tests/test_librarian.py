@@ -2074,3 +2074,23 @@ def test_nightly_uses_the_defaults_fallback(
         assert {topic.title for topic in open_topics(hub)} == {"Catalog work", "Other work", "Shared work"}
     else:
         assert any(subject.title == "Catalog" for subject in subjects(hub).values())
+
+
+def test_only_a_prompt_for_records_names_their_shape(
+    hub: Settings, settings_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(librarian.SCHEMA_ENV, "left over from an outer run")
+    captured(hub, "one", "We agreed to proceed with the plan.")
+    seen = settings_path.parent / "schemas"
+    model(
+        settings_path,
+        f"import os\nwith Path({str(seen)!r}).open('a') as log:\n"
+        f"    log.write(os.environ[{librarian.SCHEMA_ENV!r}] + '\\n')\n"
+        "reply = dict(decisions=[]) if decide else dict(outcome='records', records=[record()])",
+    )
+    assert call(settings_path, "intake") == 0
+    assert call(settings_path, "nightly") == 0
+    intake, *nightly = seen.read_text().splitlines()
+    shape = json.loads(intake)["properties"]["records"]["items"]
+    assert set(shape["required"]) == {"subject", "topic", "date", "kind", "statement", "quote", "sensitive"}
+    assert nightly and not any(nightly)

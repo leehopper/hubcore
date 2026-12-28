@@ -37,7 +37,7 @@ from hubcore.publish import (
     settle_filed,
     skip,
 )
-from hubcore.records import RECORD_IDS, Record, citations, cited_lines, line_quote, parse, record_id
+from hubcore.records import KINDS, RECORD_IDS, Record, citations, cited_lines, line_quote, parse, record_id
 from hubcore.settings import Judge, Settings, SettingsError, Writer
 from hubcore.subject_map import MapEntry, handle_map, map_entries, participant_context, render_map, resolve
 
@@ -45,6 +45,38 @@ NIGHTLY_MARKER = "librarian.nightly"
 # The command's environment names how many leading characters of the prompt are the stable
 # instruction, so a writer can cache it apart from the source without searching the text.
 STABLE_ENV = "HUB_PROMPT_STABLE"
+# And the reply's shape as a JSON Schema, for a command that can hold its model to one. Empty when the
+# prompt has none. The checks on the reply stay, because a command may ignore it.
+SCHEMA_ENV = "HUB_REPLY_SCHEMA"
+_TEXT, _TEXT_OR_NULL = {"type": "string"}, {"type": ["string", "null"]}
+WRITER_SCHEMA = json.dumps(
+    {
+        "type": "object",
+        "required": ["outcome", "skip_reason", "records"],
+        "properties": {
+            "outcome": {"enum": ["records", "skip"]},
+            "skip_reason": _TEXT_OR_NULL,
+            "records": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["subject", "topic", "date", "kind", "statement", "quote", "sensitive"],
+                    "properties": {
+                        "subject": _TEXT,
+                        "topic": _TEXT_OR_NULL,
+                        "date": {"type": "string", "pattern": r"^\d{4}-\d{2}-\d{2}$"},
+                        "kind": {"enum": sorted(KINDS)},
+                        "statement": _TEXT,
+                        "quote": _TEXT,
+                        "sensitive": {"type": "boolean"},
+                        # Only a reread asks for it.
+                        "replaces": _TEXT_OR_NULL,
+                    },
+                },
+            },
+        },
+    }
+)
 SOURCE_LINE = "\n\nSource\n"
 REASONS = {
     "topic_missing": "a record under a root subject needs a topic",
@@ -182,9 +214,10 @@ class Prompt:
 
     text: str
     stable: int = 0
+    schema: str = ""
 
     def extended(self, more: str) -> Prompt:
-        return Prompt(self.text + more, self.stable)
+        return replace(self, text=self.text + more)
 
 
 @dataclass(frozen=True)
@@ -196,16 +229,15 @@ class IntakePart:
     handles: dict[str, str] = dataclass_field(default_factory=dict, hash=False)
 
 
-def render(template: str, **fields: str) -> Prompt:
+def render(template: str, *, schema: str = "", **fields: str) -> Prompt:
     """The template filled in. The boundary is found in the template, never in the filled-in text."""
     cut = template.find(SOURCE_LINE)
-    return Prompt(template.format(**fields), len(template[:cut].format(**fields)) if cut >= 0 else 0)
+    return Prompt(template.format(**fields), len(template[:cut].format(**fields)) if cut >= 0 else 0, schema)
 
 
-def _render(settings: Settings, template: str, subject_map: str, header: str, text: str) -> Prompt:
-    return render(
-        template, owner=settings.owner.name, agent=settings.owner.agent, subjects=subject_map, header=header, text=text
-    )
+def _render(settings: Settings, template: str, subject_map: str, header: str, text: str, *, schema: str = "") -> Prompt:
+    owner, agent = settings.owner.name, settings.owner.agent
+    return render(template, schema=schema, owner=owner, agent=agent, subjects=subject_map, header=header, text=text)
 
 
 @dataclass(frozen=True)
@@ -235,7 +267,7 @@ def call(settings: Settings, command: tuple[str, ...], prompt: Prompt, *, timeou
         result = subprocess.run(
             command,
             input=prompt.text,
-            env={**os.environ, STABLE_ENV: str(prompt.stable)},
+            env={**os.environ, STABLE_ENV: str(prompt.stable), SCHEMA_ENV: prompt.schema},
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -718,6 +750,7 @@ def _prompts(
             offered,
             context + (f"\npart: {i} of {len(pieces)}" if len(pieces) > 1 else ""),
             text,
+            schema=WRITER_SCHEMA,
         )
         unmatched = unplaced if i == 1 else []
         corrected_here = any(entry.identifier in corrected for entry in (*filed, *unmatched))

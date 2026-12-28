@@ -822,3 +822,51 @@ def test_drive_uses_configured_windows_trees_and_ledger(settings_path: Path, mon
     drive.listed.clear()
     assert not hub_drive.capture_drive(settings, config, dry_run=True, now=NOW).rows
     assert first_query(drive).startswith("viewedByMeTime > '2026-11-11T11:00:00+00:00'")
+
+
+def test_a_sheet_that_only_logs_another_refresh_is_not_a_new_version(tmp_path: Path) -> None:
+    from openpyxl import Workbook
+
+    vault, lock = git_vault(tmp_path), tmp_path / "publish.lock"
+    assert ensure_ignored(vault, lock, bin_dir=None, originals=hub_drive.ORIGINALS) == ""
+    writer = hub_drive.locked_writer(lock, bin_dir=None)
+
+    def capture(day: int, guests: int, *log: tuple[str, str]) -> tuple[int, int]:
+        book = Workbook()
+        sheet = book.create_sheet("Log")
+        for row in (("Guests", guests), *log):
+            sheet.append(row)
+        saved = BytesIO()
+        book.save(saved)
+        item = meta("1Tracker0000000", hub_drive.SHEET, f"2026-11-{day}T10:00:00Z", "Tracker")
+        item["viewedByMeTime"] = f"2026-11-{day}T11:00:00Z"
+        result = hub_drive.drive_rows(vault, FakeDrive([item], [item], saved.getvalue()), NOW, frozenset(), writer)
+        for row in result.rows:
+            version(row)
+        return len(result.rows), result.counts["same_text"]
+
+    def version(row: dict) -> None:
+        folder = vault / "documents"
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{UID}.md"
+        body = path.read_text().partition("\n---\n")[2] if path.exists() else ""
+        head = {"uid": UID, "type": "document", "title": "Tracker", "upstream": row["upstream"], "binding": "judged"}
+        head |= {"latest": row["sha"], "latest_by": "first share"}
+        page = "\n".join(["---", *(f"{key}: {json.dumps(value)}" for key, value in head.items()), "---"])
+        line = f'- v {row["sha"]} {row["shared_at"]} label "Tracker" original {json.dumps(row["original"])}'
+        share = (
+            f'- s {row["sha"][:16]} {row["shared_at"]} in {json.dumps(row["place"])} by d words "" id {row["token"]}'
+        )
+        path.write_text(f"{page}\n{body}{line} text {json.dumps(row['extract'])}\n{share}\n", encoding="utf-8")
+
+    first = ("2026-11-10 04:00:01.250", "refresh Fail")
+    assert capture(10, 12, first) == (1, 0)
+    assert capture(11, 12, first, ("2026-11-11 04:00:02.125", "refresh Fail")) == (0, 1)
+    assert capture(12, 12, ("2026-11-12 04:00:01.500", "refresh Success")) == (1, 0), "a new outcome counts"
+    assert capture(13, 13, ("2026-11-13 04:00:01.500", "refresh Success")) == (1, 0), "so does a cell"
+    log = (("2026-11-15 04:00:01.500", "refresh Fail"), ("2026-11-14 04:00:01.500", "refresh Success"))
+    assert capture(14, 13, *log) == (1, 0)
+    assert capture(15, 13, ("2026-11-15 08:00:01.500", "refresh Success"), *log) == (1, 0), "so does a new state"
+    answers = [("2026-11-13 09:00:01.500", "Yes"), ("2026-11-14 09:00:01.500", "Yes")]
+    assert capture(16, 13, *answers[:1]) == (1, 0)
+    assert capture(17, 13, *answers) == (1, 0), "a form's answers can repeat and still be new"

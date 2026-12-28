@@ -9,6 +9,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import re
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -46,6 +47,10 @@ PERMANENT_REASONS = frozenset(
 )
 
 CLI_TIMEOUT = 60
+# A picture, font or clip written into the text itself. No reader of the text can use it.
+INLINE_DATA = re.compile(
+    r"(data:(?:image|font|audio|video)/[a-z0-9.+-]+(?:;[a-z0-9=._-]+)*;base64,)[a-z0-9+/=_%-]{64,}", re.IGNORECASE
+)
 
 # ── routing table (explicit allowlist; the default is REFUSAL) ───────────────
 _FMT_HTML, _FMT_TEXT, _FMT_CSV, _FMT_PDF = "html", "text", "csv", "pdf"
@@ -532,6 +537,8 @@ def extract(
         # bytes. Contain the blast radius here and keep the occurrence retryable —
         # a parser crash is never allowed to take the whole nightly drain down.
         return _fail(REASON_EXTRACTION, f"{type(exc).__name__}: {exc}")
+    # A failed extract can still carry the text it could read.
+    result.text = INLINE_DATA.sub(r"\1left-out", result.text)
     if not result.ok:
         return result
     if not result.text.strip():

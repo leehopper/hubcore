@@ -20,7 +20,7 @@ The ledger holds checkpoints and file receipts. Give each account or collector a
 | `bin_dir` | Process PATH | `"/path/to/bin"` | Look here first for Git, Gitleaks and related tools. |
 | `make_people` | false | `true` | Let trusted evidence create person pages. By default offers can add details to known people. |
 
-When the same document appears in mail and chat, offer the shares together in time order. Check the extracted text before quoting a table or caption.
+When the same document appears in mail and chat, offer the shares together in time order. Check the extracted text before quoting a table or caption. A picture, font or clip written into a page as base64 text is left out of its extract. Where the original file is kept, it still has it.
 
 **[extract]**
 
@@ -104,6 +104,8 @@ Use `hubhost.drive.capture_drive` in a document job. Build the configuration wit
 | `ledger_family` | `"drive_slides"` | `"garden_slides"` | Track slide export failures for retry. |
 
 Call `capture_drive(settings, config, dry_run=True)` and inspect the offered rows. Run with `dry_run=False` to write the extracts. Pass rows to the common file offer in share order. Clear recovered slide failures only after the offer succeeds. Use `offer_drive_people` with the full ordered batch and its result. This lets the hub place the document before deciding where the people belong.
+
+A connected Google Sheet can log every refresh. When the only difference is refresh log rows that say what earlier ones said, apart from the time, no new version is filed. A chart or comment changed along with such rows is filed with the next version.
 
 The owner, editor and sharer can differ. The owner’s domain helps choose a scope. Check a slide deck with `hub read PATH --version HASH --view source` when a summary leaves out a table.
 
