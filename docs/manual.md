@@ -171,7 +171,7 @@ For citations into saved revisions see [reader settings](sources.md#settings-for
 
 ## The librarian and its models
 
-Pass the prompt on stdin. Print the requested JSON on stdout, diagnostics on stderr and exit zero on success. Put each command argument in its own list element.
+Pass the prompt on stdin. Print the requested JSON on stdout, diagnostics on stderr and exit zero on success. Put each command argument in its own list element. The prompt writes the `@` of a reference in a source as `＠`; quote it as you see it, and the hub changes it back.
 
 When the prompt asks for records, `HUB_REPLY_SCHEMA` in the command's environment holds the reply's shape as a JSON Schema. It is empty for other prompts. Pass it to a model that can follow one, or ignore it: the hub checks every reply either way.
 

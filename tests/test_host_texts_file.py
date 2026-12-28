@@ -1372,9 +1372,9 @@ def test_picture_description_is_filed_inline_and_reused(
     hub, settings_path, store, file_texts, picture_model, monkeypatch, capsys
 ) -> None:
     folder = picture_model
-    answer = "A red bicycle rests on a rack."
-    (folder / "answer").write_text(answer)
-    picture = message("photo", attachments=[attachment("bicycle.png")])
+    answer = "A red bicycle rests on the rack from @file:rack.txt."
+    (folder / "answer").write_text(answer.replace("@", "\uff20"), encoding="utf-8")
+    picture = message("photo", text="Like @file:rack.txt", attachments=[attachment("bicycle.png")])
     seed(store, picture)
     download(hub, store, monkeypatch, picture)
 
@@ -1386,6 +1386,7 @@ def test_picture_description_is_filed_inline_and_reused(
     (row,) = out.splitlines()
     assert not err and Path(row.split("\t")[2]).read_bytes().startswith(b"\xff\xd8")
     prompts = (folder / "prompts").read_bytes()
+    assert "Like \uff20file:rack.txt" in json.loads(prompts)
 
     seed(store, message("after-photo", DAY + timedelta(minutes=1), text="That is the one."))
     file_texts()

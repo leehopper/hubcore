@@ -78,6 +78,10 @@ WRITER_SCHEMA = json.dumps(
     }
 )
 SOURCE_LINE = "\n\nSource\n"
+# What `hermes chat` reads as a context reference in a prompt; no setting there turns references off.
+_REFERENCE_NAME = r"(?=(?:diff|staged)\b|[A-Za-z][\w-]*:(?=\S|$))"
+REFERENCE = re.compile(r"(?<![\w/])@" + _REFERENCE_NAME)
+PLAIN_REFERENCE = re.compile(r"\uff20" + _REFERENCE_NAME)
 REASONS = {
     "topic_missing": "a record under a root subject needs a topic",
     "bad_topic": "a topic is at most 80 characters and holds no | character",
@@ -261,12 +265,22 @@ def writer(settings: Settings, source_id: str) -> Writer:
     return settings.librarian.default_writer
 
 
+def plain_references(text: str) -> str:
+    """The text with each context reference's @ made fullwidth, so a prompt carries it as words."""
+    return REFERENCE.sub("\uff20", text)
+
+
+def restored_references(reply: str) -> str:
+    """The reply with those references written as the source has them."""
+    return PLAIN_REFERENCE.sub("@", reply)
+
+
 def call(settings: Settings, command: tuple[str, ...], prompt: Prompt, *, timeout: int | None = None) -> Reply:
     timeout = settings.librarian.timeout if timeout is None else timeout
     try:
         result = subprocess.run(
             command,
-            input=prompt.text,
+            input=plain_references(prompt.text),
             env={**os.environ, STABLE_ENV: str(prompt.stable), SCHEMA_ENV: prompt.schema},
             capture_output=True,
             text=True,
@@ -279,12 +293,13 @@ def call(settings: Settings, command: tuple[str, ...], prompt: Prompt, *, timeou
         return Reply(failed=" ".join(str(error).split()))
     if result.returncode != 0:
         return Reply(failed=" ".join(result.stderr.split())[-200:] or f"exit {result.returncode}")
-    start, end = result.stdout.find("{"), result.stdout.rfind("}")
+    stdout = restored_references(result.stdout)
+    start, end = stdout.find("{"), stdout.rfind("}")
     try:
-        reply = json.loads(result.stdout[start : end + 1]) if 0 <= start < end else None
+        reply = json.loads(stdout[start : end + 1]) if 0 <= start < end else None
     except ValueError:
         # A model that corrects itself replies twice; the last whole object is its answer.
-        reply = _last_object(result.stdout)
+        reply = _last_object(stdout)
     return Reply(reply if isinstance(reply, dict) else None)
 
 
