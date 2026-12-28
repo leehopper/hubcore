@@ -168,7 +168,7 @@ For citations into saved revisions see [reader settings](sources.md#settings-for
 
 ## The librarian and its models
 
-Pass the prompt on stdin. Print the requested JSON on stdout, diagnostics on stderr and exit zero on success. Put each command argument in its own list element.
+Pass the prompt on stdin. Print the requested JSON on stdout, diagnostics on stderr and exit zero on success. Put each command argument in its own list element. The prompt writes the `@` of a reference in a source as `＠`; quote it as you see it, and the hub changes it back.
 
 `hub-claude` runs `claude`. It defaults to `--model claude-sonnet-5-5`, `--effort high` and `--timeout 900`. `--claude-bin /path/to/claude` selects a binary. `--addendum /path/to/rules.md` adds instructions. `--usage-log /path/to/log/usage.jsonl` saves usage per call.
 

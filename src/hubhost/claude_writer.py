@@ -51,9 +51,11 @@ def one_line(text: str) -> str:
 
 def call(command: Sequence[str], stdin: str, timeout: float) -> tuple[str, dict, str]:
     """Run the CLI. Returns the reply text, its usage record and the failure line, if any."""
+    # The CLI reads an @path in the prompt as an attachment; a source's text must stay text.
+    env = {**os.environ, "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1"}
     # An empty folder, so the CLI picks up no project files.
     with tempfile.TemporaryDirectory(prefix="hub-claude-") as scratch:
-        result = run_process(command, Path(scratch), stdin, os.environ, timeout)
+        result = run_process(command, Path(scratch), stdin, env, timeout)
     if result.timed_out:
         return "", {}, f"timed out after {timeout:g} seconds"
     try:

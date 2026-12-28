@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path, PurePosixPath
 
+from hubcore.librarian import plain_references, restored_references
 from hubcore.settings import Settings, SettingsError, calendar_day
 from hubhost.process import run_process
 
@@ -142,7 +143,7 @@ def describe(path: Path, options: PictureOptions, context: str) -> str | None:
             result = run_process(
                 tuple(arg.replace(IMAGE_TOKEN, str(image)) for arg in options.command),
                 Path.cwd(),
-                f"{brief}\n{REQUEST}\n{context}",
+                plain_references(f"{brief}\n{REQUEST}\n{context}"),
                 os.environ,
                 TIMEOUT,
             )
@@ -150,7 +151,7 @@ def describe(path: Path, options: PictureOptions, context: str) -> str | None:
         return None
     if result.exit_code != 0 or result.timed_out:
         return None
-    answer = result.stdout.strip()
+    answer = restored_references(result.stdout).strip()
     if answer == "nothing to keep":
         return ""
     return " ".join(answer.split()) or None

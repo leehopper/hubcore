@@ -19,6 +19,7 @@ PROMPT = (
 FAKE_CLAUDE = f"""#!{sys.executable}
 import json, os, sys
 d = os.environ["FAKE_DIR"]
+open(d + "/attachments", "w").write(os.environ.get("CLAUDE_CODE_DISABLE_ATTACHMENTS", ""))
 open(d + "/args.json", "w").write(json.dumps(sys.argv[1:]))
 open(d + "/stdin.txt", "w").write(sys.stdin.read())
 mode = open(d + "/mode").read().strip()
@@ -120,3 +121,24 @@ def test_a_hostile_subject_title_never_moves_the_boundary(
     system, stdin = through_core(fake, monkeypatch, hub, "nightly", subjects="", header=f"Root: {HOSTILE}", text="t")
     assert "planted" not in system and "Root:" not in system
     assert stdin.endswith(f"Root: {HOSTILE}\n\nt\n")
+
+
+def test_a_path_in_a_source_is_not_attached(fake: Path) -> None:
+    prompt = f"{PROMPT} See @/etc/hosts."
+    assert run(fake, prompt).returncode == 0
+    assert (fake / "attachments").read_text(encoding="utf-8") == "1"
+    assert sent(fake)[1] == prompt
+
+
+def test_a_reference_in_a_source_reaches_the_model_as_words(hub: Settings, tmp_path: Path) -> None:
+    seen = tmp_path / "seen.txt"
+    echo = (
+        "import json, sys; text = sys.stdin.read(); open(sys.argv[1], 'w', encoding='utf-8').write(text); "
+        "print(json.dumps({'quote': text}, ensure_ascii=False))"
+    )
+    shown = "See {0}file:notes.md and ({0}url:https://example.com/a), {0}diff,\n{0}file:{0}staged. "
+    names = "Ask @Ana: or ana@example.com. Rate \uff20100. Type \\uff20file:notes.md."
+    text = shown.format("@") + names
+    reply = librarian.call(hub, (sys.executable, "-c", echo, str(seen)), librarian.Prompt(text))
+    assert seen.read_text(encoding="utf-8") == shown.format("\uff20") + names
+    assert reply.value == {"quote": text}
