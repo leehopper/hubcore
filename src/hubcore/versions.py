@@ -40,6 +40,7 @@ WITHHOLDING_PLACEHOLDERS = (
 EXACT_LINES = 5000
 _TURN = re.compile(r"(?m)^### \d\d:\d\d (?P<speaker>[^\n]*)\[id (?P<id>[0-9a-f]{12})\]$")
 _HEADER = re.compile(r"\A---\r?\n.*?^---(?:\r?\n|\Z)", re.S | re.M)
+_TITLE = re.compile(r"(?m)^title:.*\n")
 # A line that only separates or frames text carries nothing to record.
 _FRAME = re.compile(r"[\s\-_=*#>|]*")
 
@@ -110,10 +111,14 @@ def _turns(text: str) -> list[tuple[str, bool, str]]:
 
 
 def without_withheld(text: str, current: str) -> str:
-    """An older version of a conversation, less the turns that its current file withholds."""
+    """An older version of a conversation, less the turns its current file withholds and a title it dropped."""
     now = _turns(current)
     markers = {identifier: block for identifier, withheld, block in now if withheld}
     if not markers:
+        # The title can repeat words from a turn withheld on another day of the same chat.
+        header = _HEADER.match(current)
+        if header and header_fields(current).get("type") == "session-day" and not _TITLE.search(header[0]):
+            return _HEADER.sub(lambda old: _TITLE.sub("", old[0]), text)
         return text
     present = {identifier for identifier, _, _ in now}
     # The old title can repeat words from a withheld turn.
@@ -132,7 +137,7 @@ def without_withheld(text: str, current: str) -> str:
 def cited_text(settings: Settings, source: queue.Source, *, working: bytes | None = None) -> str | None:
     """The exact cited version, using the working file or supplied snapshot when its hash matches.
 
-    A turn withheld since then is left out.
+    A turn withheld since then is left out, and so is a title taken off with one.
     """
     if source.family == queue.DOCUMENT_TEXT:
         content = queue.current_bytes(settings, source)
