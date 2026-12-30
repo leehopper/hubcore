@@ -321,7 +321,7 @@ Both settings below are required in every model table you add.
 
 Try `hub open --limit 5 --dry-run --stats`, then `hub open` and `hub read open.md`. The pass reads local days in order. It saves each conversation’s position, changes and evidence in one commit. When a check call fails, that conversation stays due. Later passes leave it unread until the checker answers, and read the others. The page shows overdue, week and new entries.
 
-Try `hub open show --view later --evidence` for upcoming entries and `--view urgent` for the three main groups. Filter by `--id`, `--kind`, `--person` or `--list`. Use `--closed --since 2026-06-01` for closures and `--json` for structured output.
+Try `hub open show --view later --evidence` for upcoming entries and `--view urgent` for the three main groups. Filter by `--id`, `--kind`, `--person` or `--list`. Use `--closed --since 2026-06-01` for closures and `--json` for structured output. In the JSON, `next_look` on a line's `look` is the day it comes back.
 
 ```sh
 hub open add --kind owes --statement "Order peas" --due 2026-06-01 --person "Sam Reed" --list garden

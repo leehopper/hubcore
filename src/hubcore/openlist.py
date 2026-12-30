@@ -2291,6 +2291,7 @@ def _show_row(item: Item, timezone: tzinfo) -> dict[str, Any]:
             "where": look.where,
             "quote": look.quote,
             "proves": look.proves,
+            "next_look": look.next_look,
             "rule": look.rule,
         }
         if look is not None

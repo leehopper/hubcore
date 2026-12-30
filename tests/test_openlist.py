@@ -404,6 +404,7 @@ def test_named_list_cli_shows_open_and_settled_lines_and_files_a_settled_line(
                 "where": "Inbox",
                 "quote": "I received the form.",
                 "proves": "The form arrived.",
+                "next_look": "",
                 "rule": "",
             },
         },
@@ -587,6 +588,7 @@ def test_list_export_keeps_closing_proof_after_later_looks(
         "where": "Inbox",
         "quote": "Form received.",
         "proves": "Delivered",
+        "next_look": "",
         "rule": rule,
     }
 
@@ -615,6 +617,7 @@ def test_list_export_skips_could_not_look_on_open_lines(
             "where": "Drafts",
             "quote": "",
             "proves": "Draft ready.",
+            "next_look": "2026-01-11",
             "rule": "",
         },
         unchecked: None,
