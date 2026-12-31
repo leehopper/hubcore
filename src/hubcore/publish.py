@@ -734,10 +734,11 @@ def _unrepeated(
     again = {position for position, quote in quotes.items() if quote and quote in old and quote not in new}
     if not again:
         return records
+    ids = versions.source_ids(settings, source)
     filed = [
         (record.kind, normalize_quote(record.quote))
         for path, line, (source_id, version) in cited_lines(settings)
-        if source_id == source.source_id
+        if source_id in ids
         and version != source.version
         and (record := parse(line, path.parent.parent.name)) is not None
     ]

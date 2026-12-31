@@ -364,9 +364,11 @@ Use `hub documents --batch /path/to/shares.jsonl --dry-run` to preview shared fi
 
 ### Records from shared files
 
-Set `read_documents_from = "2025-01-01"` under `[librarian]`. Run `hub bind`, then `hub intake`. Each settled document is read once, in its newest version when offered. Later versions are not read. The newest version must have been first shared on or after that day in the hub's time zone. Moving the date back includes older documents. Removing the setting stops new offers. Queued reads still run.
+Set `read_documents_from = "2025-01-01"` under `[librarian]`. Run `hub bind`, then `hub intake`. The hub offers the newest version of a settled document. For a first read, that version must have been first shared on or after the configured day in the hub's time zone. Once a read finishes, the hub can offer the newest revision on a later local day, regardless of its share date. The day counts from when the hub queued the read. Moving the date back includes older documents. Removing the setting stops new offers. Queued reads still run.
 
-The same bytes get one read per scope. A document goes to the writer whole in one call, so the limit of twelve records is the document's. Extracts over six times `part_chars` in bytes stay searchable without a read. Match `prefixes = ["document-text:"]` in `[[librarian.writers]]` or use the default writer. Open a citation with `hub read document-text:ID@VERSION`.
+The hub compares the newest text with the last version read, including reads on pages joined into this one. If nothing was added or changed, it skips the writer. Otherwise the writer sees the new lines marked, the wording they replaced and any earlier records from the document, and files only additions and changes. If the earlier extract is gone, the writer sees the whole text without marks.
+
+The same bytes get one read per scope. A version read before its page was joined is not read again. A document goes to the writer whole in one call, so the limit of twelve records is the document's. Extracts over six times `part_chars` in bytes stay searchable without a read. Match `prefixes = ["document-text:"]` in `[[librarian.writers]]` or use the default writer. Open a citation with `hub read document-text:ID@VERSION`.
 
 ### Run jobs
 

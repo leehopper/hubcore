@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 import sqlite3
 import subprocess
+from collections.abc import Sequence
+from dataclasses import replace
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -73,6 +75,38 @@ def git_bytes(root: Path, *args: str) -> bytes | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def source_ids(settings: Settings, source: queue.Source) -> set[str]:
+    if source.family != queue.DOCUMENT_TEXT:
+        return {source.source_id}
+    from hubcore import document_reads
+
+    aliases = document_reads.joined_sources(settings)
+    live = aliases.get(source.source_id, source.source_id)
+    return {live} | {key for key, target in aliases.items() if target == live}
+
+
+def document_history(
+    settings: Settings, db: sqlite3.Connection, source: queue.Source
+) -> tuple[str | None, set[tuple[str, str]]]:
+    """The last text read before this version, and the versions whose records its read is shown.
+
+    A version read again is shown the later ones too, because their records are in the hub by then.
+    """
+    ids = source_ids(settings, source)
+    rows = db.execute(
+        "SELECT source_id, path, version, seen_at FROM source_versions "
+        f"WHERE source_id IN ({','.join('?' for _ in ids)}) AND version != ? AND {queue.WAS_READ} "
+        "ORDER BY seen_at DESC, settled_at DESC",
+        (*ids, source.version, queue.UNREAD),
+    ).fetchall()
+    before = [row for row in rows if row["seen_at"] <= queue.utc_iso(source.seen_at)]
+    shown = {(row["source_id"], row["version"]) for row in (rows if source.rereading else before)}
+    if not before:
+        return None, shown
+    latest = replace(source, path=before[0]["path"], version=before[0]["version"])
+    return cited_text(settings, latest), shown
+
+
 def read_before(settings: Settings, db: sqlite3.Connection, source: queue.Source) -> str | None:
     """The text of the last version of this source that the librarian read, or None.
 
@@ -80,7 +114,7 @@ def read_before(settings: Settings, db: sqlite3.Connection, source: queue.Source
     longer in history. A version that was replaced before it was read does not count.
     """
     if source.family == queue.DOCUMENT_TEXT:
-        return None
+        return document_history(settings, db, source)[0]
     row = db.execute(
         "SELECT version FROM source_versions WHERE source_id = ? AND path = ? AND version != ? AND seen_at <= ? "
         f"AND (recapture = 1 OR ({queue.WAS_READ} AND reason != ?)) ORDER BY seen_at DESC, settled_at DESC LIMIT 1",
@@ -170,19 +204,32 @@ def _plain(line: str) -> str:
     return line.replace("=====", "= = =") if OPEN in line or CLOSE in line else line
 
 
-def new_lines(earlier: str, latest: str) -> list[bool] | None:
-    """For each line of the latest text, whether it was added or changed; None when nothing was.
+def _changes(earlier: str, latest: str) -> tuple[list[str], list[str], Sequence[tuple[str, int, int, int, int]]]:
+    """Both texts as lines without their trailing space, and what turns the first into the second.
 
-    The earlier text is a whole file and the latest is already without its header. Lines compare
-    without their trailing space, so a re-rendered file is not a new version of its text.
+    The earlier text is a whole file and the latest is already without its header, so a re-rendered
+    file is not a new version of its text.
     """
     old = [line.rstrip() for line in body(earlier).splitlines()]
     new = [line.rstrip() for line in latest.splitlines()]
+    return old, new, SequenceMatcher(None, old, new, autojunk=len(new) > EXACT_LINES).get_opcodes()
+
+
+def new_lines(earlier: str, latest: str) -> list[bool] | None:
+    """For each line of the latest text, whether it was added or changed; None when nothing was."""
+    _, new, changes = _changes(earlier, latest)
     flags = [False] * len(new)
-    for tag, _, _, start, end in SequenceMatcher(None, old, new, autojunk=len(new) > EXACT_LINES).get_opcodes():
+    for tag, _, _, start, end in changes:
         if tag in {"insert", "replace"} and any(not _FRAME.fullmatch(line) for line in new[start:end]):
             flags[start:end] = [True] * (end - start)
     return flags if any(flags) else None
+
+
+def replaced_text(earlier: str, latest: str) -> str:
+    """The earlier lines the latest text no longer has, each run set apart by a line of three dots."""
+    old, _, changes = _changes(earlier, latest)
+    runs = (old[start:end] for tag, start, end, _, _ in changes if tag in {"delete", "replace"})
+    return "\n...\n".join("\n".join(run) for run in runs if any(line.strip() for line in run))
 
 
 def mark_parts(pieces: list[str], flags: list[bool]) -> list[str]:

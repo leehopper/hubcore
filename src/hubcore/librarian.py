@@ -658,6 +658,49 @@ def filing_list(prompt: Prompt, title: str, entries: Sequence[Filing], handles: 
     return prompt.extended(f"\n\n{title}\n{lines}")
 
 
+def document_before(
+    settings: Settings, db: sqlite3.Connection, source: queue.Source
+) -> tuple[str | None, list[Filing]]:
+    earlier, citations = versions.document_history(settings, db, source)
+    if not citations:
+        return earlier, []
+    return earlier, [
+        Filing(path, line, filing_id(settings, path, line), None, False)
+        for path, line, citation in cited_lines(settings)
+        if citation in citations
+    ]
+
+
+def document_revision(prompt: Prompt, replaced: str, records: Sequence[Filing], handles: dict[str, str]) -> Prompt:
+    if replaced:
+        prompt = prompt.extended(
+            "\n\n"
+            "The earlier wording of the marked parts comes next, so you can tell what is new. A fact it already "
+            "states in the same sense was there before and needs no record now, even when no record lists it. A "
+            "change in its certainty, condition or agreement is a change. Never quote from the earlier wording.\n"
+            + replaced
+        )
+    if records:
+        prompt = prompt.extended(
+            "\n\n"
+            "This document was read before, in an earlier version. The records filed from it then are listed "
+            "below and stay in the hub as they are, so never record one of them again in new words. Write a "
+            "record only for what this version adds or changes: a fact none of them states, or one whose "
+            "date, number, person, status, condition or certainty is now different, such as a proposal that "
+            "is now agreed. State what it is now. A listed record on the same matter does not cover a new "
+            "fact about that matter. A new date on the document alone is no change, and the NEW marks can "
+            "also cover text that was only moved or reworded. When nothing was added or changed, the outcome "
+            "is skip."
+        )
+        prompt = filing_list(
+            prompt,
+            "Records already filed from this document",
+            records,
+            handles,
+        )
+    return prompt
+
+
 def _prompts(
     settings: Settings,
     db: sqlite3.Connection,
@@ -699,15 +742,26 @@ def _prompts(
         template = _template(settings, "writer", document=True)
     else:
         pieces = parts(body, settings.librarian.part_chars)
-    earlier = None if rereading or capture is not None else versions.read_before(settings, db, source)
+    if document:
+        earlier, records = document_before(settings, db, source)
+        if rereading and previous:
+            # Its own records can rest on any line, so they are checked against the text without marks.
+            earlier = None
+    else:
+        earlier = None if rereading or capture is not None else versions.read_before(settings, db, source)
+        records = []
+    replaced = ""
     if earlier is not None:
         # A later version is sent whole, so the new part is read in its context, and only the
         # parts that hold something new are called.
         flags = versions.new_lines(earlier, "".join(pieces))
-        if flags is None:
+        if flags is None and not rereading:
             skip(settings, db, source, queue.NOTHING_NEW, now=datetime.now(UTC))
             return []
-        pieces = versions.mark_parts(pieces, flags)
+        if flags is not None:
+            if document:
+                replaced = versions.replaced_text(earlier, "".join(pieces))
+            pieces = versions.mark_parts(pieces, flags)
     if source.scope not in maps:
         maps[source.scope] = map_entries(settings, source.scope)
     entries = maps[source.scope]
@@ -795,7 +849,7 @@ def _prompts(
                 note += "\nDoubts\n" + "\n".join(f"- {doubt}" for doubt in doubts)
             prompt = prompt.extended(note)
             for title, entries in (
-                ("Kept records (by subject)", [entry for entry in filed if not entry.doubted]),
+                ("Kept records (by subject)", [entry for entry in filed if not entry.doubted] + records),
                 (
                     "Doubted records (by subject)",
                     [entry for entry in filed if entry.doubted and entry.identifier not in corrected],
@@ -826,6 +880,8 @@ def _prompts(
                 [entry for entry in unmatched if entry.identifier in corrected],
                 handles,
             )
+        if document:
+            prompt = document_revision(prompt, replaced, () if rereading else records, handles)
         targets = frozenset(entry.identifier for entry in (*filed, *unmatched) if entry.doubted)
         prompts.append(IntakePart(prompt, targets, targets.intersection(corrected), handles))
     return prompts

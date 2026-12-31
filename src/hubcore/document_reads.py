@@ -45,31 +45,43 @@ def source_for(settings: Settings, page: Document, version: Version, now: dateti
     )
 
 
+def joined_sources(settings: Settings) -> dict[str, str]:
+    joined = documents.stubs(settings)
+    targets: dict[str, str] = {uid: uid for uid in joined.values()}
+    return {PREFIX + uid: PREFIX + target for uid in joined if (target := documents.resolve_join(uid, targets, joined))}
+
+
 def offer(settings: Settings, db: sqlite3.Connection) -> int:
-    """Refresh pending scopes and offer one read per settled page, including after joins."""
+    """Refresh pending scopes and offer the newest settled version, including after joins."""
     since = settings.librarian.read_documents_from
     rows = db.execute(
-        "SELECT source_id, version, scope, state FROM source_versions WHERE family = ?", (queue.DOCUMENT_TEXT,)
+        f"SELECT source_id, version, scope, state, seen_at, {queue.WAS_READ} FROM source_versions WHERE family = ?",
+        (queue.UNREAD, queue.DOCUMENT_TEXT),
     ).fetchall()
     if since is None and not rows:
         return 0
-    joined = documents.stubs(settings)
-
-    def live(uid: str) -> str:
-        seen: set[str] = set()
-        while uid in joined and uid not in seen:
-            seen.add(uid)
-            uid = joined[uid]
-        return uid
-
-    known = {live(uid.removeprefix(PREFIX)) for uid, _, _, _ in rows}
+    aliases = joined_sources(settings)
+    waiting = set()
+    read_pages = set()
+    read_versions = set()
+    now = datetime.now(UTC)
+    today = now.astimezone(settings.timezone).date()
     pages = documents.scan(settings)
     read = set()
-    for source_id, key, scope, state in rows:
-        page = pages.get(live(source_id.removeprefix(PREFIX)))
-        if page and state in {"due", "retrying"} and scope != (page.scope or "shared"):
-            scope = page.scope or "shared"
-            queue.update_scope(db, source_id, key, scope)
+    for source_id, key, scope, state, seen_at, was_read in rows:
+        uid = (aliases.get(source_id) or source_id).removeprefix(PREFIX)
+        page = pages.get(uid)
+        if was_read:
+            day = datetime.fromisoformat(seen_at).astimezone(settings.timezone).date()
+            read_pages.add(uid)
+            read_versions.add((uid, key))
+            if day >= today:
+                waiting.add(uid)
+        if state in {"due", "retrying"}:
+            waiting.add(uid)
+            if page and scope != (page.scope or "shared"):
+                scope = page.scope or "shared"
+                queue.update_scope(db, source_id, key, scope)
         read.add((key, scope))
     if since is None:
         return 0
@@ -83,14 +95,20 @@ def offer(settings: Settings, db: sqlite3.Connection) -> int:
     limit = settings.librarian.part_chars * MAX_PARTS
     count = 0
     for page in pages.values():
-        if page.uid in known or page.binding != "judged" or documents.PREFIX + page.uid in pending:
+        if page.uid in waiting or page.binding != "judged" or documents.PREFIX + page.uid in pending:
             continue
         version = next((v for v in page.versions if v.sha == page.latest), None)
-        if version is None or (version.sha[:16], page.scope or "shared") in read:
+        if (
+            version is None
+            or (page.uid, version.sha[:16]) in read_versions
+            or (version.sha[:16], page.scope or "shared") in read
+        ):
             continue
-        if _first(page, version).astimezone(settings.timezone).date() < since or _size(settings, version) > limit:
+        if page.uid not in read_pages and _first(page, version).astimezone(settings.timezone).date() < since:
             continue
-        source = source_for(settings, page, version, datetime.now(UTC))
+        if _size(settings, version) > limit:
+            continue
+        source = source_for(settings, page, version, now)
         count += queue.enqueue(db, source)
         read.add((source.version, source.scope))
     return count

@@ -345,7 +345,7 @@ def take(
     )
     entries = map_entries(settings, None)
     offered, handles = handle_map(entries, template=template)
-    skip_offered = handle_map(entries, template=skip_template)[0] if skipped else ""
+    skip_offered, skip_handles = handle_map(entries, template=skip_template) if skipped else ("", {})
     context = corrections.list_for(settings, {candidate.item.source_id for candidate in chosen})
     prepared: list[tuple[Verdict, tuple[str, ...], librarian.Prompt]] = []
     for candidate in chosen:
@@ -378,12 +378,20 @@ def take(
             prepared.append((replace(base, failed="no_judge"), (), librarian.Prompt("")))
             continue
         brief, subject_map, header = template, offered, ""
+        replaced = ""
+        records = []
         if record is not None:
             material = _material(record, known.get(record.subject), source, text, handles)
         else:
             brief, subject_map = skip_template, skip_offered
             material = versions.body(text)
-            if (earlier := versions.read_before(settings, db, source)) is not None:
+            if source.family == queue.DOCUMENT_TEXT:
+                earlier, records = librarian.document_before(settings, db, source)
+                if earlier is not None:
+                    replaced = versions.replaced_text(earlier, material)
+            else:
+                earlier = versions.read_before(settings, db, source)
+            if earlier is not None:
                 marks = versions.new_lines(earlier, material)
                 if marks is not None:
                     (material,) = versions.mark_parts([material], marks)
@@ -398,6 +406,16 @@ def take(
         )
         if corrections_for_source := context.get(source.source_id):
             prompt = prompt.extended(corrections.context(corrections_for_source))
+        if replaced:
+            prompt = prompt.extended(
+                "\n\nThe earlier wording of the marked parts comes next. A fact it already states in the same sense, "
+                "or that a listed record already states, does not count as missed. A change in its certainty, "
+                "condition or agreement does.\n" + replaced
+            )
+        elif records:
+            prompt = prompt.extended("\n\nA fact a listed record already states does not count as missed.")
+        if records:
+            prompt = librarian.filing_list(prompt, "Records already filed from this document", records, skip_handles)
         prepared.append((replace(base, judge_family=judge.model_family), judge.command, prompt))
     with ThreadPoolExecutor(max_workers=settings.librarian.workers) as pool:
         futures = [

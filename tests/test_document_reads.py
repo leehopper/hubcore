@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from contextlib import closing
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -13,7 +14,7 @@ from test_sample import configure, judge
 
 from hubcore import binding, documents, health, index, librarian, queue, reader, sample, versions
 from hubcore.cli import main
-from hubcore.document_reads import PREFIX
+from hubcore.document_reads import PREFIX, source_for
 from hubcore.document_reads import offer as offer_reads
 from hubcore.records import cited_lines, parse
 from hubcore.requeue import requeue
@@ -54,7 +55,164 @@ def configured(path: Path, body: str) -> tuple[Settings, Path]:
     return load(path), log
 
 
-def test_read_versions(hub: Settings, settings_path: Path) -> None:
+def yesterday(settings: Settings, db: sqlite3.Connection, uid: str) -> None:
+    page = documents.scan(settings)[uid]
+    assert queue.enqueue(db, source_for(settings, page, page.versions[0], datetime.now(UTC) - timedelta(days=1)))
+
+
+@pytest.mark.parametrize("join", [False, True])
+def test_revision(hub: Settings, settings_path: Path, join: bool) -> None:
+    settings, log = configured(
+        settings_path,
+        f"""
+records = [record(quote={FIRST!r}, statement='First shipment.')]
+if {SECOND!r} in prompt:
+    records.append(record(quote={SECOND!r}, statement='Last shipment.'))
+reply = dict(outcome='records', records=records)
+""",
+    )
+    target = offer(settings, "Old plan", 0, "target") if join else ""
+    uid = offer(settings, FIRST, 1)
+    documents.record_binding(settings, uid, documents.Verdict("new", "", (), "A draft."))
+    with closing(queue.open_db(settings)) as db:
+        yesterday(settings, db, uid)
+        assert offer(settings, "Interim plan", 2) == uid
+        assert offer_reads(settings, db) == 0
+        assert librarian.intake(settings, db).landed == 1
+        _, line, _ = next(cited_lines(settings))
+        if join:
+            documents.record_binding(settings, target, documents.Verdict("new", "", (), "A draft."))
+            documents.record_binding(settings, uid, documents.Verdict("bind", target, (), "A draft."))
+            uid = target
+        assert offer(settings, FIRST + "\n" + SECOND, 3, "target" if join else "file") == uid
+        assert librarian.intake(settings, db).landed == 1
+        assert len(list(cited_lines(settings))) == 2
+        assert offer_reads(settings, db) == 0
+    first, second = map(json.loads, log.read_text().splitlines())
+    assert "This document was read before" not in first
+    assert "Interim plan" not in second
+    assert FIRST + "\n" + versions.OPEN + "\n" + SECOND in second
+    assert "Records already filed from this document" in second
+    assert second.endswith(line)
+
+
+def test_replaced_wording_follows_a_skipped_read(hub: Settings, settings_path: Path) -> None:
+    settings, log = configured(settings_path, "reply=dict(outcome='skip', records=[], skip_reason='reference')")
+    uid = offer(settings, "Title\n" + FIRST, 0)
+    documents.record_binding(settings, uid, documents.Verdict("new", "", (), "A draft."))
+    with closing(queue.open_db(settings)) as db:
+        yesterday(settings, db, uid)
+        assert librarian.intake(settings, db).skipped == 1
+        offer(settings, "Title\n" + SECOND, 1)
+        assert librarian.intake(settings, db).skipped == 1
+    first, second = map(json.loads, log.read_text().splitlines())
+    assert "earlier wording" not in first
+    assert second.endswith("Never quote from the earlier wording.\n" + FIRST)
+
+
+def test_skip_judge_sees_revision_context(hub: Settings, settings_path: Path) -> None:
+    settings, log = configured(
+        settings_path,
+        f"""
+if {SECOND!r} in prompt:
+    reply = dict(outcome='skip', records=[], skip_reason='reference')
+else:
+    reply = dict(outcome='records', records=[record(quote={FIRST!r})])
+""",
+    )
+    uid = offer(settings, FIRST, 0)
+    documents.record_binding(settings, uid, documents.Verdict("new", "", (), "A draft."))
+    with closing(queue.open_db(settings)) as db:
+        yesterday(settings, db, uid)
+        assert librarian.intake(settings, db).landed == 1
+        offer(settings, SECOND, 1)
+        assert librarian.intake(settings, db).skipped == 1
+    review = judge(settings_path, "judge", "")
+    configure(settings_path, "judge")
+    assert main(["--settings", str(settings_path), "sample", "--dry-run"]) == 0
+    writer = json.loads(log.read_text().splitlines()[-1])
+    check = next(prompt for prompt in map(json.loads, review.read_text().splitlines()) if "Skip reason:" in prompt)
+    assert "The earlier wording of the marked parts comes next. A fact" in check
+    assert "agreement does.\n" + FIRST in check
+    assert check.endswith(writer[writer.index("Records already filed from this document") :])
+
+
+@pytest.mark.parametrize("again", ["skipped", "earlier", "later"])
+def test_reread_keeps_other_versions(hub: Settings, settings_path: Path, again: str) -> None:
+    settings, log = configured(
+        settings_path,
+        f"""
+quote = {SECOND!r} if {SECOND!r} in prompt else {FIRST!r}
+reply = dict(outcome='records', records=[record(quote=quote)])
+if {again!r} == 'skipped' and quote == {SECOND!r}:
+    reply = dict(outcome='skip', records=[], skip_reason='reference')
+""",
+    )
+    uid = offer(settings, FIRST, 0)
+    documents.record_binding(settings, uid, documents.Verdict("new", "", (), "A draft."))
+    with closing(queue.open_db(settings)) as db:
+        yesterday(settings, db, uid)
+        assert librarian.intake(settings, db).landed == 1
+        first = next(cited_lines(settings))
+        offer(settings, SECOND, 1)
+        result = librarian.intake(settings, db)
+        doubted, kept = "", first[1]
+        if again == "skipped":
+            assert result.skipped == 1
+            row = queue.get(db, PREFIX + uid, documents.scan(settings)[uid].latest[:16])
+            assert row and queue.reopen_skip(settings, row, "Check the shipment.")
+        else:
+            assert result.landed == 1
+            second = next(row for row in cited_lines(settings) if row[1] != first[1])
+            (_, doubted, citation), (_, kept, _) = (second, first) if again == "later" else (first, second)
+            assert queue.reopen(settings, *citation, [doubted.split()[1] + " needs checking"])
+        librarian.intake(settings, db)
+    prompt = json.loads(log.read_text().splitlines()[-1])
+    filed, _, questioned = prompt.split("Kept records (by subject)")[1].partition("Doubted records (by subject)")
+    assert kept in filed and kept not in questioned and doubted in questioned
+    marked = versions.OPEN + "\n" + SECOND in prompt and prompt.endswith("from the earlier wording.\n" + FIRST)
+    assert marked == (again == "skipped")
+
+
+def test_join_after_offer(hub: Settings, settings_path: Path) -> None:
+    settings, log = configured(settings_path, f"reply=dict(outcome='records', records=[record(quote={FIRST!r})])")
+    target = offer(settings, "Old plan", 0, "target")
+    uid = offer(settings, FIRST, 1, scope="")
+    documents.record_binding(settings, uid, documents.Verdict("new", "", (), "A draft."))
+    with closing(queue.open_db(settings)) as db:
+        yesterday(settings, db, uid)
+        assert librarian.intake(settings, db).landed == 1
+        _, line, _ = next(cited_lines(settings))
+        documents.record_binding(settings, target, documents.Verdict("new", "", (), "A draft."))
+        documents.record_binding(settings, uid, documents.Verdict("bind", target, (), "A draft."))
+        assert offer_reads(settings, db) == 0
+        offer(settings, FIRST + "\n" + SECOND, 2, "target")
+        assert offer_reads(settings, db) == 1
+        into = offer(settings, "First plan", -1, "into")
+        documents.record_binding(settings, into, documents.Verdict("new", "", (), "A draft."))
+        documents.record_binding(settings, target, documents.Verdict("bind", into, (), "A draft."))
+        librarian.intake(settings, db)
+    assert json.loads(log.read_text().splitlines()[-1]).endswith(line)
+
+
+def test_unchanged_extract(hub: Settings, settings_path: Path) -> None:
+    settings, log = configured(settings_path, "reply=dict(outcome='skip', records=[], skip_reason='reference')")
+    uid = offer(settings, FIRST, 0)
+    documents.record_binding(settings, uid, documents.Verdict("new", "", (), "A draft."))
+    with closing(queue.open_db(settings)) as db:
+        yesterday(settings, db, uid)
+        assert librarian.intake(settings, db).skipped == 1
+        settings = replace(
+            settings, librarian=replace(settings.librarian, read_documents_from=(DAY + timedelta(days=2)).date())
+        )
+        offer(settings, FIRST + "  ", 1)
+        assert librarian.intake(settings, db).calls == 0
+        row = queue.get(db, PREFIX + uid, documents.scan(settings)[uid].latest[:16])
+        assert row and row.reason == queue.NOTHING_NEW
+    assert len(log.read_text().splitlines()) == 1
+
+
+def test_same_day_edits_wait(hub: Settings, settings_path: Path) -> None:
     settings, log = configured(
         settings_path,
         f"""
