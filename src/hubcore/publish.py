@@ -24,6 +24,7 @@ from hubcore.records import (
     cites,
     line_citation,
     line_quote,
+    normalize_text,
     parse,
     record_files,
     record_id,
@@ -640,7 +641,7 @@ def drop_withheld(settings: Settings, paths: Mapping[str, str]) -> int:
         for path, line, citation in cited_lines(settings):
             source_id, version = citation
             quote = normalize_quote(line_quote(line) or "")
-            if source_id not in texts or quote in normalize_quote(texts[source_id]):
+            if not quote or source_id not in texts or quote in normalize_quote(texts[source_id]):
                 continue
             if citation not in cited:
                 cited[citation] = versions.text_at(settings, paths[source_id], version, history=None) or ""
@@ -660,7 +661,7 @@ def _same_evidence(quote: str, existing: str) -> bool:
 
 
 def _statement(record: Record) -> str:
-    return normalize_quote(record.statement).rstrip(".!?")
+    return normalize_text(record.statement).rstrip(".!?")
 
 
 def _reread_reply(

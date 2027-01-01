@@ -23,7 +23,8 @@ from typing import Any, Literal, TypeGuard, TypeVar
 
 from hubcore import briefs, index, librarian, queue, reader, versions
 from hubcore.layout import header_fields
-from hubcore.publish import normalize_quote, repository_branch, write_commit
+from hubcore.publish import repository_branch, write_commit
+from hubcore.records import normalize_quote, normalize_text
 from hubcore.rundown_report import FAMILY as RUNDOWNS
 from hubcore.rundown_report import RECEIPT_TIME, parse_report
 from hubcore.settings import OpenList, OpenReader, Settings
@@ -393,7 +394,7 @@ def _load(path: Path) -> Ledger:
         row["lists"] = tuple(row.get("lists", ()))
         if contest := row.get("contest"):
             row["contest"] = Contest(**contest)
-        row["blocked_quotes"] = tuple(row.get("blocked_quotes", ()))
+        row["blocked_quotes"] = tuple(normalize_quote(q) for q in row.get("blocked_quotes", ()))
         row.setdefault("move", "other" if row["kind"] == "waiting" else "owner")
         if row["state"] == "closed" and "why" not in row:
             row["why"] = "owner_closed" if any(mark.action == "close" for mark in row["marks"]) else "done"
@@ -1489,13 +1490,13 @@ def _legacy_marks(settings: Settings, now: datetime) -> dict[str, Item]:
         source = queue.Source(source_id, version, conversation[0], old["path"], "", now)
         _, day = _conversation(source.family, source_id)
         messages = _file_messages(settings, Filing(source, ("", 0), day)) or ()
+        quote = fields["quote"]
+        words = normalize_quote(quote)
         matching = [
             message
             for message in messages
-            if message.day == fields["day"]
-            and any(normalize_quote(fields["quote"]) in part for part in message.own_words)
+            if message.day == fields["day"] and words and any(words in part for part in message.own_words)
         ]
-        quote = fields["quote"]
         if matching:
             message = min(matching, key=lambda message: message.sent)
             evidence = _evidence(key, (conversation[0], conversation[1]), message, quote)
@@ -1537,7 +1538,7 @@ def _legacy_match(ledger: Ledger, conversation: Conversation, message: Message, 
     for item in ledger.items.values():
         if not item.marks or item.kind != proposal.fields["kind"]:
             continue
-        if normalize_quote(item.statement) != normalize_quote(proposal.fields["statement"]):
+        if normalize_text(item.statement) != normalize_text(proposal.fields["statement"]):
             continue
         if any(
             e.conversation == conversation
@@ -1702,7 +1703,7 @@ def _apply_one(
     fields = dict(proposal.fields)
     if action == "add":
         anchor = conversation, normalize_quote(quote), fields["kind"]
-        key = _key(lane, message.key, fields["kind"], normalize_quote(fields["statement"]))[:12]
+        key = _key(lane, message.key, fields["kind"], normalize_text(fields["statement"]))[:12]
         prior = adds.get(anchor) or _legacy_match(ledger, conversation, message, proposal)
         if prior or key in ledger.items:
             return replace(event, item_id=prior or key, reason="duplicate_add")
@@ -3076,7 +3077,7 @@ def add(
     config = _options(settings)
     today = now.astimezone(settings.timezone).date()
     at = queue.utc_iso(now)
-    normalized = normalize_quote(statement)
+    normalized = normalize_text(statement)
     quote = statement if words is None else words
     names = tuple(dict.fromkeys(map(_list_name, lists)))
     candidate = Item(id="", asked=at, state="open", evidence=(), opening_quote=quote, lists=names, **fields)
@@ -3093,7 +3094,7 @@ def add(
         for item in _combined(ledger):
             if (
                 _covered(item, config)
-                and normalize_quote(item.statement) == normalized
+                and normalize_text(item.statement) == normalized
                 and _view(item, _local_day(settings.timezone, _latest(item).sent), today, config) is not None
             ):
                 if names:
@@ -3177,7 +3178,7 @@ def _check_look(settings: Settings, record: Look, today: str, *, reopening: bool
     if record.quote.strip() and _rundown_where(settings, record.where.strip()):
         return "report_not_citable"
     if outcome == "settled" or reopening:
-        if not record.quote.strip():
+        if not normalize_quote(record.quote):
             return "quote_required"
         return _check_source_quote(settings.root, record.where.strip(), record.quote, require_file=require_source)
     return ""

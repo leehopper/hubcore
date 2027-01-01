@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import fcntl
 import json
 import subprocess
@@ -21,6 +22,7 @@ from hubcore.records import Record, record_id, record_path, render
 from hubcore.scope import Key, Settled, add_subject_aliases, commit_subjects, settle
 from hubcore.settings import Settings, load
 from hubcore.topics import ACTIVE, REUSE, Growth, fold, grow, open_topics
+from hubhost import extractor, mail
 
 # SQLite may initialize journal sidecars while reading a WAL database.
 SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm")
@@ -477,7 +479,30 @@ def test_publish_accepts_inline_mail_quote_markers(
         assert publish(hub, db, source, [record(uid, source, quote)]).code == "landed"
 
 
+def test_publish_across_nested_mail_tables(hub: Settings) -> None:
+    (subject,) = commit_subjects(hub, [("Fern orders", "project", "shared", ())])
+    html = b"<table><tr><td>Total amount due:</td><td><table><tr><td>$73.26</td></tr></table></td></tr></table>"
+    payload = {"mimeType": "text/html", "body": {"data": base64.urlsafe_b64encode(html).decode()}}
+    body = mail.body_text(payload, tools=extractor.ExtractionTools())
+    assert "|" in body and "---" in body
+    source = captured(hub, body)
+    with closing(queue.open_db(hub)) as db:
+        for quote in (
+            "Total amount due: $73.27",
+            "Total due: $73.26",
+            "$73.26 Total amount due:",
+            "due: | $73.26",
+            "| --- |",
+        ):
+            result = publish(hub, db, source, [record(subject.uid, source, quote)])
+            assert [refusal.code for refusal in result.refusals] == ["quote_missing"]
+        valid = record(subject.uid, source, "Total amount due: | $73.26")
+        assert publish(hub, db, source, [valid]).code == "landed"
+
+
 def test_quote_normalization_keeps_attached_greater_than_signs() -> None:
+    assert normalize_quote("a|b -- c :--- | :----: ---: d\n\n---\n\n| e |") == "a|b -- c d e"
+    assert normalize_quote("| --- |") == ""
     assert normalize_quote("x >word\n>> a>b -> word> >") == "x >word a>b -> word>"
     assert normalize_quote(">Hi Marian,\n>>Thanks") == "hi marian, thanks"
 

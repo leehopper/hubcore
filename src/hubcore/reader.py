@@ -14,7 +14,7 @@ from hubcore import documents, people, queue, retirement, search, versions
 from hubcore.index import header_end
 from hubcore.layout import Subject, filing_refusal, header_fields, source_folders, subjects, topic_key
 from hubcore.page_window import bounded_lines
-from hubcore.records import Record, label, normalize_quote, parse, read_records, record_path
+from hubcore.records import Record, label, normalize_text, parse, read_records, record_path
 from hubcore.settings import Settings
 
 
@@ -862,7 +862,7 @@ def mentions_for(
         return ()
     # The index includes quotes and citations. Verify the words against the statement alone.
     query = "text : (" + " OR ".join('"' + name.replace('"', '""') + '"' for name in names) + ")"
-    folded = sorted({normalize_quote(name) for name in names})
+    folded = sorted({normalize_text(name) for name in names})
     pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, folded)) + r")(?!\w)")
     rows = db.execute(
         "SELECT chunk.path, chunk.line, fts.text FROM fts JOIN record ON record.chunk_id = fts.rowid "
@@ -882,10 +882,10 @@ def mentions_for(
             folder = Path(path).parts[-3]
             filed = known.get(folder)
             record = parse(text, folder)
-            if not filed or not record or not pattern.search(normalize_quote(record.statement)):
+            if not filed or not record or not pattern.search(normalize_text(record.statement)):
                 continue
             # A subject whose own name holds this one is a namesake or a longer title: its records are its own.
-            if any(pattern.search(normalize_quote(name)) for name in _names(filed)):
+            if any(pattern.search(normalize_text(name)) for name in _names(filed)):
                 continue
             if owners.get((folder, topic_key(record.topic)), folder) in included:
                 continue

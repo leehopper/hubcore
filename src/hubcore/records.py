@@ -25,8 +25,8 @@ _RECORD_LINE = re.compile(
 )
 
 
-def normalize_quote(text: str) -> str:
-    """Normalize source text and filed quotes for the same evidence check."""
+def normalize_text(text: str) -> str:
+    """Fold case, spacing, punctuation and emphasis, keeping table marks."""
     text = unicodedata.normalize("NFKC", text)
     punctuation = dict.fromkeys(range(0x2018, 0x201C), "'")
     punctuation.update(dict.fromkeys(range(0x201C, 0x2020), '"'))
@@ -37,6 +37,14 @@ def normalize_quote(text: str) -> str:
     text = re.sub(r"(?<!\S)>+(?!\S)", "", " ".join(lines))
     text = text.translate(str.maketrans("", "", "*_`"))
     return " ".join(text.split()).casefold()
+
+
+_TABLE_MARK = re.compile(r"(?<!\S)(?:\||:?-{3,}:?)(?!\S)")
+
+
+def normalize_quote(text: str) -> str:
+    """Normalize source text and filed quotes for the same evidence check, which ignores table marks and rules."""
+    return " ".join(_TABLE_MARK.sub("", normalize_text(text)).split())
 
 
 @dataclass(frozen=True)
