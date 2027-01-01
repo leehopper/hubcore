@@ -1087,7 +1087,7 @@ def correct(settings: Settings, source_id: str, version: str, reasons: list[str]
             item, content = corrections.prepare(original, version, named, words, now.date(), sensitive)
             new_source = item.source
             template = _template(settings, "writer")
-            standing = corrections.list_for(settings, {source_id}).get(source_id, [])
+            standing = corrections.for_sources(settings, [source])[source_id]
             reasons_to_repair = corrections.repair_reasons(named)
             # Commit the owner's source and records first, then register that commit and reopen the
             # original in one queue transaction before calling the writer for the original.
@@ -1152,7 +1152,7 @@ def intake(settings: Settings, db: sqlite3.Connection, limit: int | None = None)
             due = queue.due(db, limit if limit is not None else -1, other_than=documents.FAMILY)
             # A version the vault already holds records for was read before the queue was lost.
             filed = citations(settings) if due else {}
-            context = corrections.list_for(settings, {source.source_id for source in due})
+            context = corrections.for_sources(settings, due)
             previous: dict[tuple[str, str], list[tuple[Path, str]]] = {}
             repair: dict[tuple[str, str], list[tuple[Path, str]]] = {}
             for source in due:

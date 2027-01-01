@@ -346,7 +346,7 @@ def take(
     entries = map_entries(settings, None)
     offered, handles = handle_map(entries, template=template)
     skip_offered, skip_handles = handle_map(entries, template=skip_template) if skipped else ("", {})
-    context = corrections.list_for(settings, {candidate.item.source_id for candidate in chosen})
+    context = corrections.for_sources(settings, (source for _, source in chosen if source is not None))
     prepared: list[tuple[Verdict, tuple[str, ...], librarian.Prompt]] = []
     for candidate in chosen:
         record, source = candidate

@@ -142,6 +142,19 @@ def list_for(settings: Settings, source_ids: Set[str] | None = None) -> dict[str
     return found
 
 
+def for_sources(settings: Settings, sources: Iterable[queue.Source]) -> dict[str, list[Correction]]:
+    from hubcore import document_reads
+
+    aliases = None
+    groups: dict[str, set[str]] = {}
+    for source in sources:
+        if source.family == queue.DOCUMENT_TEXT and aliases is None:
+            aliases = document_reads.joined_sources(settings)
+        groups[source.source_id] = versions.source_ids(settings, source, aliases)
+    found = list_for(settings, {uid for ids in groups.values() for uid in ids})
+    return {key: [item for uid in sorted(ids) for item in found.get(uid, ())] for key, ids in groups.items()}
+
+
 def is_source(source: queue.Source) -> bool:
     return source.source_id == f"{FAMILY}:{source.version}" and source.path == f"{FOLDER}/{source.version}.md"
 

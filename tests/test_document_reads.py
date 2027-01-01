@@ -12,10 +12,11 @@ import pytest
 from test_librarian import model, root
 from test_sample import configure, judge
 
-from hubcore import binding, documents, health, index, librarian, queue, reader, sample, versions
+from hubcore import binding, corrections, documents, health, index, librarian, queue, reader, sample, versions
 from hubcore.cli import main
 from hubcore.document_reads import PREFIX, source_for
 from hubcore.document_reads import offer as offer_reads
+from hubcore.publish import filing_id
 from hubcore.records import cited_lines, parse
 from hubcore.requeue import requeue
 from hubcore.settings import Settings, load
@@ -71,6 +72,7 @@ if {SECOND!r} in prompt:
 reply = dict(outcome='records', records=records)
 """,
     )
+    words = "The first shipment was cancelled."
     target = offer(settings, "Old plan", 0, "target") if join else ""
     uid = offer(settings, FIRST, 1)
     documents.record_binding(settings, uid, documents.Verdict("new", "", (), "A draft."))
@@ -79,8 +81,17 @@ reply = dict(outcome='records', records=records)
         assert offer(settings, "Interim plan", 2) == uid
         assert offer_reads(settings, db) == 0
         assert librarian.intake(settings, db).landed == 1
-        _, line, _ = next(cited_lines(settings))
+        file, line, citation = next(cited_lines(settings))
         if join:
+            identifier = filing_id(settings, file, line)
+            source = queue.get(db, *citation)
+            assert source
+            item, content = corrections.prepare(
+                source, source.version, (identifier,), words, source.seen_at.date(), False
+            )
+            path = settings.root / item.source.path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
             documents.record_binding(settings, target, documents.Verdict("new", "", (), "A draft."))
             documents.record_binding(settings, uid, documents.Verdict("bind", target, (), "A draft."))
             uid = target
@@ -93,7 +104,10 @@ reply = dict(outcome='records', records=records)
     assert "Interim plan" not in second
     assert FIRST + "\n" + versions.OPEN + "\n" + SECOND in second
     assert "Records already filed from this document" in second
-    assert second.endswith(line)
+    if join:
+        assert line in second and words in second
+    else:
+        assert second.endswith(line)
 
 
 def test_replaced_wording_follows_a_skipped_read(hub: Settings, settings_path: Path) -> None:

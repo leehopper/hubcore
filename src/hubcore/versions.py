@@ -75,12 +75,13 @@ def git_bytes(root: Path, *args: str) -> bytes | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def source_ids(settings: Settings, source: queue.Source) -> set[str]:
+def source_ids(settings: Settings, source: queue.Source, aliases: dict[str, str] | None = None) -> set[str]:
     if source.family != queue.DOCUMENT_TEXT:
         return {source.source_id}
     from hubcore import document_reads
 
-    aliases = document_reads.joined_sources(settings)
+    if aliases is None:
+        aliases = document_reads.joined_sources(settings)
     live = aliases.get(source.source_id, source.source_id)
     return {live} | {key for key, target in aliases.items() if target == live}
 

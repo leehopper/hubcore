@@ -843,7 +843,7 @@ def publish(
         sources = history.sources if history else (source,)
         barred = {
             source_id: corrections.record_ids(items)
-            for source_id, items in corrections.list_for(settings, {item.source_id for item in sources}).items()
+            for source_id, items in corrections.for_sources(settings, sources).items()
         }
         source_barred = barred.get(source.source_id, set())
         currents = []
@@ -1087,7 +1087,7 @@ def settle_filed(
         current = queue.get(db, source.source_id, source.version)
         if current is None or current.rereading or current.state not in {"due", "retrying"}:
             return False
-        barred = corrections.record_ids(corrections.list_for(settings, {source.source_id}).get(source.source_id, []))
+        barred = corrections.record_ids(corrections.for_sources(settings, [source])[source.source_id])
         if barred:
             for path, line, citation in cited_lines(settings, (path for path in files if path.is_file())):
                 if (
