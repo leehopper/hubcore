@@ -732,6 +732,51 @@ def test_busy_owner_message_uses_the_matching_native_receipt(
     assert not err and "Gateway message origin" not in out and "OUT-OF-BAND" not in out
 
 
+def test_joined_steer_exports_one_owner_message_and_reply(plugin, capsys: pytest.CaptureFixture[str]) -> None:
+    parser, invoke, store, _ = plugin
+    second = _busy_text("99", "Use a short list.", steer=False)
+    wrapped = _busy_text("98", "Keep the headings.\n" + second)
+    reply = "The list is ready."
+    store.results["root:0"].result["result"]["messages"].extend(
+        [
+            {"role": "user", "display_kind": "steer", "content": wrapped},
+            {"role": "assistant", "message_uid": "msg-51", "content": reply},
+        ]
+    )
+    store.transcripts["tip"] = (
+        _row("tip", 50, "user", wrapped, platform_message_id=None, display_kind="steer"),
+        _row("tip", 51, "assistant", reply, timestamp=AT + 1),
+    )
+
+    invoke(parser.parse_args(EXPORT_ARGS))
+    out, err = capsys.readouterr()
+    owner, agent = json.loads(out)["messages"]
+    assert owner == {
+        "uid": "msg-50",
+        "role": "user",
+        "timestamp": AT,
+        "platform_message_id": "98",
+        "content": "Keep the headings.\n\nUse a short list.",
+    }
+    assert agent["role"] == "assistant" and agent["content"] == reply and "reason" not in agent
+    assert not err
+
+
+@pytest.mark.parametrize("fields", [{"user_id": "202"}, {"chat_id": "202"}, {"from_bot": True}, {"message_id": "98"}])
+def test_invalid_second_stamp_refuses_joined_steer(plugin, fields: dict, capsys: pytest.CaptureFixture[str]) -> None:
+    parser, invoke, store, _ = plugin
+    second = _busy_text("99", "Use a short list.", steer=False, **fields)
+    wrapped = _busy_text("98", "Keep the headings.\n" + second)
+    store.transcripts["tip"] = (_row("tip", 50, "user", wrapped, platform_message_id=None, display_kind="steer"),)
+
+    invoke(parser.parse_args(EXPORT_ARGS))
+    out, err = capsys.readouterr()
+    assert not err
+    assert json.loads(out)["messages"] == [
+        {"uid": "msg-50", "role": "user", "timestamp": AT, "reason": "unreceipted_steer"}
+    ]
+
+
 @pytest.mark.parametrize("profile", ["source-profile", None])
 def test_clarify_steer_without_admission_exports_the_owner_answer_and_reply(
     plugin, profile: str | None, capsys: pytest.CaptureFixture[str]

@@ -154,18 +154,24 @@ def _turn_input(
         return None
     keys = ("platform", "chat_type", "chat_id", "user_id", "thread_id")
     if display_kind == "steer" and message_id and message_id not in admitted:
-        # Hermes can concatenate pending steers into one row. One stamp cannot vouch for another.
-        if ORIGIN_HEADER in body.splitlines():
-            return None
-        if tuple(origin.get(key) for key in keys) == (
+        if tuple(origin.get(key) for key in keys) != (
             root.source,
             root.chat_type,
             root.chat_id,
             root.user_id,
             root.thread_id,
         ):
+            return None
+        first, joined, rest = f"\n{body}".partition(f"\n{ORIGIN_HEADER}\n")
+        if not (first := first.strip()) or ORIGIN_HEADER in first.splitlines():
+            return None
+        if not joined:
             return OwnerSteer(message_id, body)
-        return None
+        # Hermes can concatenate pending steers into one row. One stamp cannot vouch for another.
+        later = _turn_input(None, "steer", rest, _gateway_origin(f"{ORIGIN_HEADER}\n{rest}"), admitted, root)
+        if not isinstance(later, OwnerSteer) or later.platform_id == message_id:
+            return None
+        return OwnerSteer(message_id, f"{first}\n\n{later.body}")
     if (receipt := admitted.get(message_id)) is None or receipt.native is None:
         return None
     # The model-facing copy can locate the admission, but only its original envelope supplies text and routing.
